@@ -40,8 +40,8 @@ namespace iucs.ace.domain.Entities.WhatsApp
         /// <summary>Narrows a Leads audience; null means every lead that is not enrolled or lost.</summary>
         public LeadStatus? LeadStatus { get; set; }
 
-        /// <summary>Only leads in this group; null means any.</summary>
-        [MaxLength(100)]
+        /// <summary>Only leads in these groups (one or more, joined with "; "); null means any.</summary>
+        [MaxLength(500)]
         public string? LeadGroup { get; set; }
 
         /// <summary>Hours after the enquiry, days before the due date, or hours before the class.</summary>

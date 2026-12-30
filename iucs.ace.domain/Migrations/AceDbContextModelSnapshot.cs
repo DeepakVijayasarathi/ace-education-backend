@@ -7765,8 +7765,8 @@ namespace iucs.ace.domain.Migrations
                         .HasColumnName("last_error");
 
                     b.Property<string>("LeadGroup")
-                        .HasMaxLength(100)
-                        .HasColumnType("character varying(100)")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
                         .HasColumnName("lead_group");
 
                     b.Property<string>("LeadStatus")

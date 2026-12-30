@@ -197,6 +197,13 @@ namespace iucs.ace.application.Services
             return leads.Where(l => l.Groups != null && (GroupSeparator + l.Groups + GroupSeparator).Contains(wanted));
         }
 
+        /// <summary>Leads in any of these groups (OR, not AND): one group each is enough to match.</summary>
+        internal static IQueryable<Lead> InAnyGroup(IQueryable<Lead> leads, IReadOnlyCollection<string> groups)
+        {
+            var wanted = groups.Select(g => GroupSeparator + g + GroupSeparator).ToList();
+            return leads.Where(l => l.Groups != null && wanted.Any(w => (GroupSeparator + l.Groups + GroupSeparator).Contains(w)));
+        }
+
         private static DateTime LastChange(Lead lead) => lead.UpdatedAtUtc ?? lead.CreatedAtUtc;
 
         private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

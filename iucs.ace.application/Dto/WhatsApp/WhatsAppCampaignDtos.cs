@@ -85,7 +85,8 @@ namespace iucs.ace.application.Dto.WhatsApp
         public Guid? BatchId { get; set; }
         public LeadStatus? LeadStatus { get; set; }
 
-        [MaxLength(100)]
+        /// <summary>One or more group names, joined with "; " to match several at once (OR, not AND).</summary>
+        [MaxLength(500)]
         public string? LeadGroup { get; set; }
     }
 
@@ -136,7 +137,8 @@ namespace iucs.ace.application.Dto.WhatsApp
         public Guid? BatchId { get; set; }
         public LeadStatus? LeadStatus { get; set; }
 
-        [MaxLength(100)]
+        /// <summary>One or more group names, joined with "; " to match several at once (OR, not AND).</summary>
+        [MaxLength(500)]
         public string? LeadGroup { get; set; }
         public int Offset { get; set; }
 

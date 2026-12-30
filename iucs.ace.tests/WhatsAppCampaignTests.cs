@@ -477,6 +477,10 @@ namespace iucs.ace.tests
             await leads.UpdateAsync(third, new UpdateLeadRequest { Notes = "x" });
             Assert.Equal(2, (await _service.CountAudienceAsync(new() { Audience = WhatsAppAudience.Leads, LeadGroup = "Grammar" })).WillReceive);
             await Assert.ThrowsAsync<DomainValidationException>(() => leads.UpdateAsync(third, new UpdateLeadRequest { Groups = ["a;b"] }));
+
+            // Several groups at once reach the union of leads (OR, not AND).
+            Assert.Equal(3, (await _service.CountAudienceAsync(
+                new() { Audience = WhatsAppAudience.Leads, LeadGroup = "Grammar; Grammar Level 1" })).WillReceive);
         }
 
         [Fact]

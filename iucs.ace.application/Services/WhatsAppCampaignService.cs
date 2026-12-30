@@ -723,7 +723,8 @@ namespace iucs.ace.application.Services
                 case WhatsAppAudience.Leads:
                 {
                     var all = _unitOfWork.Repository<Lead>().Query();
-                    var leads = await (leadGroup is null ? all : LeadService.InGroup(all, leadGroup))
+                    var groupNames = LeadService.SplitGroups(leadGroup);
+                    var leads = await (groupNames.Length == 0 ? all : LeadService.InAnyGroup(all, groupNames))
                         .Where(l => leadStatus == null ? l.Status != LeadStatus.Enrolled && l.Status != LeadStatus.Lost : l.Status == leadStatus)
                         .OrderByDescending(l => l.CreatedAtUtc).ToListAsync(cancellationToken);
                     return leads.Select(ForLead).ToList();
