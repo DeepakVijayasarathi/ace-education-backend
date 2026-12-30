@@ -1,0 +1,29 @@
+# Shown at the top of the Server Monitoring page.
+groups:
+  - name: ace
+    rules:
+      - alert: ServiceDown
+        expr: rn_service_active == 0
+        for: 3m
+        labels: { severity: critical }
+        annotations: { summary: "{{ $labels.name }} is not running", description: "This part of the system stopped on the server." }
+      - alert: DiskAlmostFull
+        expr: 100 * node_filesystem_avail_bytes{mountpoint="/",fstype!="tmpfs"} / node_filesystem_size_bytes{mountpoint="/",fstype!="tmpfs"} < 15
+        for: 10m
+        labels: { severity: critical }
+        annotations: { summary: "The server disk is almost full", description: "Only {{ $value | printf \"%.0f\" }}% is free." }
+      - alert: MemoryHigh
+        expr: 100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) > 90
+        for: 10m
+        labels: { severity: warning }
+        annotations: { summary: "Server memory is almost full", description: "{{ $value | printf \"%.0f\" }}% has been in use for 10 minutes." }
+      - alert: BackupProblem
+        expr: rn_job_last_exit_code{task=~".*backup"} != 0 or time() - rn_job_last_success_timestamp_seconds{task=~".*backup"} > 97200
+        for: 5m
+        labels: { severity: critical }
+        annotations: { summary: "The daily backup did not work ({{ $labels.task }})", description: "Check /var/log/pg_backup.log on the server." }
+      - alert: MonitoringStale
+        expr: up == 0 or absent(rn_facts_updated_seconds) or time() - rn_facts_updated_seconds > 300
+        for: 3m
+        labels: { severity: warning }
+        annotations: { summary: "Some server numbers are not updating", description: "The page may show old values." }

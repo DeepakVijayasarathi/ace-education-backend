@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ace-education-db
+    environment:
+      POSTGRES_DB: ace
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      # Host port 5433: many dev machines run a native PostgreSQL on 5432
+      - "5433:5432"
+    volumes:
+      - ace_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d ace"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  ace_pgdata:

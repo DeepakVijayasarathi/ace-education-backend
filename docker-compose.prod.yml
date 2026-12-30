@@ -1,0 +1,80 @@
+# Production stack: one command provisions the backend on any Docker host.
+#   docker compose -f docker-compose.prod.yml up -d --build
+# Secrets come from the environment / a .env file next to this compose file —
+# never committed. See docs/PROVISIONING.md for topology, sizing and DNS.
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ace
+      POSTGRES_USER: ${POSTGRES_USER:?set in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+    volumes:
+      - ace_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d ace"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: iucs.ace.api/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_HTTP_PORTS: "8080"
+      ConnectionStrings__AceDb: >-
+        Host=postgres;Port=5432;Database=ace;Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}
+      Database__MigrateOnStartup: "true"
+      Jwt__Issuer: ace-education
+      Jwt__Audience: ace-education-portals
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:?set in .env}
+      # The first admin, created only while the database has none.
+      Seed__AdminEmail: ${SEED_ADMIN_EMAIL:?set in .env - email of the first admin}
+      Seed__AdminPin: ${SEED_ADMIN_PIN:?set in .env - 4 digits, not a repeat, a sequence or 1234}
+      # Lost admin PIN: set to true with a new SEED_ADMIN_PIN, start once, then remove it.
+      Seed__ResetAdminPin: ${SEED_RESET_ADMIN_PIN:-false}
+      Seed__AdminFirstName: ACE Education
+      Seed__AdminLastName: Admin
+      # Optional. Set it before the first start or not at all: adding or changing it later makes stored
+      # PINs and the saved WhatsApp secrets unreadable (docs/DEPLOY-ACE.md).
+      PinVault__Key: ${PINVAULT_KEY:-}
+      Cors__AllowedOrigins__0: ${PORTAL_ORIGIN:?set in .env}
+      Cors__AllowedOrigins__1: ${PORTAL_ORIGIN}
+      Frontend__BaseUrl: ${PORTAL_ORIGIN}
+      Api__BaseUrl: ${API_ORIGIN:?set in .env}
+      Payments__PayNowBaseUrl: ${PORTAL_ORIGIN}
+      # S3-compatible object storage (Hetzner Object Storage) for uploaded resources —
+      # replaces the earlier local-disk LocalFileStorage, which depended on the
+      # ace_uploads volume below staying correctly mounted; every uploaded file
+      # landed in the container's writable layer and was silently lost on redeploy
+      # whenever that mapping broke. Object storage has no such failure mode.
+      #
+      # Per client, set STORAGE_PROVIDER in .env:
+      #   S3    (default) -- needs all four STORAGE_S3_* values below.
+      #   Local -- files stay in the ace_uploads volume on this server; the STORAGE_S3_*
+      #            values can be left out entirely. If they ARE set, S3 is still used to open
+      #            files not yet copied across and for Admin → Settings → File storage → Sync
+      #            (or `docker compose exec api dotnet iucs.ace.api.dll storage-migrate --to local`).
+      Storage__Provider: ${STORAGE_PROVIDER:-S3}
+      Storage__S3__Endpoint: ${STORAGE_S3_ENDPOINT:-}
+      Storage__S3__AccessKey: ${STORAGE_S3_ACCESS_KEY:-}
+      Storage__S3__SecretKey: ${STORAGE_S3_SECRET_KEY:-}
+      Storage__S3__BucketName: ${STORAGE_S3_BUCKET_NAME:-}
+      Storage__LocalPath: /app/uploads
+    volumes:
+      - ace_uploads:/app/uploads
+    ports:
+      # Set API_BIND_ADDRESS=127.0.0.1 in .env when the HTTPS proxy runs directly on this server, so
+      # nothing else can reach the API. Unset, the port is open on every address of the server.
+      - "${API_BIND_ADDRESS:-0.0.0.0}:5288:8080"
+
+volumes:
+  ace_pgdata:
+  ace_uploads:

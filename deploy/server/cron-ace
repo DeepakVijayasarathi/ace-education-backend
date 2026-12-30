@@ -1,0 +1,5 @@
+# /etc/cron.d/ace. Times are UTC: 20:30 is 02:00 in India.
+* * * * * root /opt/ace/metrics/facts.sh >/dev/null 2>>/var/log/ace-facts.log
+30 20 * * * root APP_DIR=/opt/ace COMPOSE_FILE=docker-compose.yml /opt/ace/metrics/job.sh db-backup 86400 /opt/ace/pg_backup.sh >>/var/log/pg_backup.log 2>&1
+35 20 * * * root /opt/ace/metrics/job.sh uploads-backup 86400 /opt/ace/metrics/uploads_backup.sh >>/var/log/pg_backup.log 2>&1
+50 20 * * * root /opt/ace/metrics/job.sh docker-cleanup 86400 docker builder prune -f --max-used-space 5GB >>/var/log/ace-cleanup.log 2>&1

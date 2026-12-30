@@ -1,0 +1,612 @@
+using System.Security.Claims;
+using System.Text;
+using System.Text.Json.Serialization;
+using iucs.ace.api.Auth;
+using iucs.ace.api.Data;
+using iucs.ace.api.Middleware;
+using iucs.ace.api.Services;
+using iucs.ace.application;
+using iucs.ace.application.Common.Interfaces;
+using iucs.ace.application.Common.Options;
+using iucs.ace.application.Services;
+using iucs.ace.domain.Common;
+using iucs.ace.domain.Data;
+using iucs.ace.domain.Data.Interceptors;
+using iucs.ace.domain.Entities.Users;
+using iucs.ace.domain.Enums;
+using iucs.ace.domain.Repository;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.IdentityModel.Tokens;
+using Scalar.AspNetCore;
+
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddControllers()
+    .AddJsonOptions(options =>
+        // Enums travel as their names ("Teacher", "Overdue"), matching how they are stored
+        options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+builder.Services.AddOpenApi();
+
+// Cross-cutting platform services
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<ICurrentUserService, CurrentUserService>();
+builder.Services.AddScoped<AuditableEntityInterceptor>();
+
+// Production must be given its own public addresses; placeholders in appsettings.Production.json stop startup.
+if (builder.Environment.IsProduction())
+{
+    var unset = new[] { "Frontend:BaseUrl", "Api:BaseUrl", "Cors:AllowedOrigins:0", "Cors:AllowedOrigins:1" }
+        .Where(key => string.IsNullOrWhiteSpace(builder.Configuration[key]) || builder.Configuration[key]!.Contains("CHANGE-ME"))
+        .ToList();
+    if (unset.Count > 0)
+    {
+        throw new InvalidOperationException(
+            $"Set these before starting in Production (see docs/DEPLOY-ACE.md): {string.Join(", ", unset).Replace(":", "__")}");
+    }
+}
+
+// Persistence
+var connectionString =
+    builder.Configuration.GetConnectionString("AceDb") ??
+    Environment.GetEnvironmentVariable("ConnectionStrings__AceDb");
+
+if (string.IsNullOrWhiteSpace(connectionString))
+{
+    throw new InvalidOperationException("Database connection string is missing.");
+}
+
+builder.Services.AddDbContext<AceDbContext>((serviceProvider, options) =>
+    options.UseNpgsql(connectionString)
+           .AddInterceptors(serviceProvider.GetRequiredService<AuditableEntityInterceptor>()));
+
+builder.Services.AddScoped<IUnitOfWork, UnitOfWork>();
+
+// Application services + API-layer implementations of its abstractions
+builder.Services.AddApplication();
+builder.Services.AddScoped<ITokenService, JwtTokenService>();
+// Real SMTP delivery driven by the DB "email" integration config (Settings →
+// Integrations); logs and no-ops safely when that integration is off/unconfigured.
+builder.Services.AddScoped<SmtpEmailSender>();
+builder.Services.AddScoped<IEmailSender>(sp => sp.GetRequiredService<SmtpEmailSender>());
+// WhatsApp Business Cloud API delivery, driven by the DB "whatsapp" integration.
+builder.Services.AddScoped<IWhatsAppSender, WhatsAppSender>();
+builder.Services.AddScoped<IWhatsAppMenuSender, WhatsAppSender>();
+builder.Services.AddScoped<IWhatsAppTemplateClient, WhatsAppSender>();
+// SMS delivery (MSG91/Twilio), driven by the DB "sms" integration.
+builder.Services.AddScoped<ISmsSender, SmsSender>();
+// S3-compatible object storage (Hetzner Object Storage) everywhere — dev and prod both, so
+// an upload made locally behaves identically to one made against the real deployment instead
+// of silently depending on which environment you're in. Configured via Storage:S3:* (real
+// credentials come from user-secrets locally, environment variables in prod — never committed).
+//
+// Each client picks S3 or a folder on this server's disk (Storage:LocalPath -- must be a mounted
+// host folder, see LocalFileStorage) on Admin → Settings → File storage; the choice is kept in the
+// database and applies live (StorageProviderSwitch), with Storage:Provider as the starting value.
+// Both stores stay wired up so files are found wherever they are (RoutingFileStorage); existing
+// files are copied between them with that page's Sync buttons, or `storage-migrate` (see StorageMigration).
+builder.Services.AddSingleton<StorageSyncService>();
+builder.Services.AddSingleton<StorageProviderSwitch>();
+var s3Storage = S3FileStorage.IsConfigured(builder.Configuration) ? new S3FileStorage(builder.Configuration) : null;
+if (s3Storage is not null)
+{
+    builder.Services.AddSingleton(s3Storage);
+}
+
+// With S3 configured it doubles as the fallback for files not yet copied to this server.
+builder.Services.AddSingleton(sp => new LocalFileStorage(
+    sp.GetRequiredService<IWebHostEnvironment>(),
+    builder.Configuration,
+    sp.GetRequiredService<IHttpContextAccessor>(),
+    s3Storage));
+builder.Services.AddSingleton(sp => new RoutingFileStorage(
+    sp.GetRequiredService<StorageProviderSwitch>(), sp.GetRequiredService<LocalFileStorage>(), s3Storage));
+builder.Services.AddSingleton<IFileStorage>(sp => sp.GetRequiredService<RoutingFileStorage>());
+builder.Services.AddSingleton<IDirectUploadStorage>(sp => sp.GetRequiredService<RoutingFileStorage>());
+// Parses uploaded bulk-import spreadsheets (.csv/.xlsx) for Users/Students/Departments/
+// Courses/Package Plans/Quiz Questions — stateless, so singleton is fine.
+builder.Services.AddSingleton<IBulkFileReader, BulkFileReader>();
+// Signs room-scoped Jitsi join tokens from the DB "jitsi" integration's appId/appSecret;
+// no-ops (null token, unsigned join) until an admin sets them — see JITSI_ARCHITECTURE.md.
+builder.Services.AddSingleton<IJitsiTokenService, JitsiTokenService>();
+// Renders the "Bill of Supply" invoice PDF (QuestPDF) — stateless beyond a static embedded
+// logo loaded once, so singleton is fine.
+builder.Services.AddSingleton<IInvoicePdfGenerator, InvoicePdfGenerator>();
+builder.Services.AddSingleton<IDemoReportPdfGenerator, DemoReportPdfGenerator>();
+builder.Services.AddSingleton<IStudentIdCardGenerator, StudentIdCardPdfGenerator>();
+builder.Services.AddSingleton<IAcademicPdfGenerator, AcademicPdfGenerator>();
+// Server Monitoring dashboard: polls each server's rn-status agent (Monitoring:Servers config).
+// Short timeout so one down/slow server can't stall the whole summary request.
+builder.Services.AddHttpClient("Prometheus", client => client.Timeout = TimeSpan.FromSeconds(5));
+builder.Services.AddScoped<IPrometheusClient, PrometheusClient>();
+// Dual-gateway abstraction: the dispatcher routes to Razorpay/Cashfree using live
+// credentials from Settings → Integrations, and falls back to the simulated gateway
+// while an integration is disabled or its keys are blank.
+builder.Services.AddSingleton<SimulatedPaymentGateway>();
+builder.Services.AddScoped<iucs.ace.api.Services.Payments.IGatewayAdapter, iucs.ace.api.Services.Payments.RazorpayGateway>();
+builder.Services.AddScoped<iucs.ace.api.Services.Payments.IGatewayAdapter, iucs.ace.api.Services.Payments.CashfreeGateway>();
+builder.Services.AddScoped<IPaymentGateway, iucs.ace.api.Services.Payments.PaymentGatewayDispatcher>();
+// Auto billing: recurring invoice generation + overdue flagging + fee suspension
+builder.Services.AddHostedService<BillingBackgroundService>();
+// Session reminders, delayed-session alerts
+builder.Services.AddHostedService<SessionReminderBackgroundService>();
+builder.Services.AddHostedService<AbandonedClassCompletionBackgroundService>();
+// Automatic no-show detection: flags a session once its grace period elapses with one
+// side never having joined, instead of relying solely on a human clicking "Mark No-Show"
+builder.Services.AddHostedService<NoShowDetectionBackgroundService>();
+// Batch payment plan reminders: "payment after N sessions" / "payment due on a specific date"
+builder.Services.AddHostedService<PaymentPlanReminderBackgroundService>();
+builder.Services.AddHostedService<RenewalReminderBackgroundService>();
+builder.Services.AddHostedService<DemoFollowUpBackgroundService>();
+// Catches a completed class that never received a recording — auto-record can start
+// with no error yet still fail later in the pipeline, which nothing else catches
+builder.Services.AddHostedService<RecordingReconciliationBackgroundService>();
+builder.Services.AddHostedService<BatchLowSessionsAlertBackgroundService>();
+// CRM integration: lead webhooks, no-op until Integrations:CrmWebhookUrl is set
+builder.Services.AddHttpClient();
+builder.Services.AddSingleton<iucs.ace.api.Services.LeadOutbound>();
+builder.Services.AddSingleton<ICrmNotifier, WebhookCrmNotifier>();
+// Automated reports: weekly KPI digest to admins
+builder.Services.AddHostedService<ReportsDigestBackgroundService>();
+builder.Services.AddHostedService<BulkEmailQueueBackgroundService>();
+builder.Services.AddHostedService<WhatsAppCampaignBackgroundService>();
+// Progress reports: seeds an empty monthly draft per active child on the 1st
+builder.Services.AddHostedService<ProgressReportsBackgroundService>();
+builder.Services.AddHostedService<LeaveCancellationReportBackgroundService>();
+
+// Authentication: JWT bearer
+builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection(JwtOptions.SectionName));
+builder.Services.Configure<MonitoringOptions>(builder.Configuration.GetSection(MonitoringOptions.SectionName));
+builder.Services.Configure<iucs.ace.application.Helper.PinVaultOptions>(o =>
+{
+    o.Key = builder.Configuration["PinVault:Key"];
+    o.FallbackSecret = builder.Configuration["Jwt:SigningKey"];
+});
+var jwt = builder.Configuration.GetSection(JwtOptions.SectionName).Get<JwtOptions>()
+    ?? throw new InvalidOperationException("Missing 'Jwt' configuration section.");
+if (string.IsNullOrWhiteSpace(jwt.SigningKey) || Encoding.UTF8.GetByteCount(jwt.SigningKey) < 32)
+{
+    // Fail at startup with an actionable message instead of letting every request
+    // die in the JWT handler with IDX10703 (zero-length key). HS256 needs >= 256 bits.
+    throw new InvalidOperationException(
+        "Jwt:SigningKey is missing or shorter than 32 bytes. " +
+        "Set the Jwt__SigningKey environment variable (or appsettings) to a random secret of at least 32 characters.");
+}
+builder.Services
+    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
+    {
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidIssuer = jwt.Issuer,
+            ValidateAudience = true,
+            ValidAudience = jwt.Audience,
+            ValidateIssuerSigningKey = true,
+            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwt.SigningKey)),
+            ValidateLifetime = true,
+            ClockSkew = TimeSpan.FromMinutes(1),
+        };
+
+        // SignalR websockets can't send an Authorization header: the classroom hub
+        // authenticates via the standard access_token query parameter instead.
+        options.Events = new JwtBearerEvents
+        {
+            OnMessageReceived = context =>
+            {
+                var accessToken = context.Request.Query["access_token"];
+                if (!string.IsNullOrEmpty(accessToken)
+                    && context.HttpContext.Request.Path.StartsWithSegments("/hubs"))
+                {
+                    context.Token = accessToken;
+                }
+
+                return Task.CompletedTask;
+            },
+            // The JWT itself stays valid for up to AccessTokenMinutes (8h) regardless of what
+            // happens to the account after it was issued. Re-resolving access here — not just
+            // status — closes that window down to the request itself: a revoked permission, a
+            // changed role, or a role preset's own permissions being edited now takes effect on
+            // the very next request from anyone holding a token for that account, instead of
+            // silently staying valid until the token expires or they happen to log in again.
+            // Costs one indexed PK lookup (plus the account's permission rows) per authenticated
+            // call — the same shape of cost this check already paid for the status-only version.
+            OnTokenValidated = async context =>
+            {
+                // Jibri's recording-observer token (ClassroomHub-only, see
+                // CreateRecordingObserverHubToken) carries a throwaway subject that never
+                // resolves to a real User row -- the active-account check below would always
+                // fail it. It's short-lived and scoped to one sessionId claim that
+                // ClassroomHub.JoinSession itself verifies, so there's nothing further to
+                // refresh here.
+                var purpose = context.Principal?.FindFirstValue("purpose");
+                if (purpose is "recording-observer" or "guest-classroom"
+                    && !SecurityRules.IsAllowedForAccountlessToken(purpose, context.Request.Method, context.Request.Path))
+                {
+                    context.Fail("This link only opens its classroom.");
+                    return;
+                }
+
+                if (purpose == "recording-observer")
+                {
+                    return;
+                }
+
+                // Same reasoning as the recording-observer bypass just above, for a Guest Link's
+                // ClassroomHub token (see CreateGuestClassroomHubToken / SessionService.
+                // GetGuestJoinAsync): a caretaker joining via a shared link has no real User row
+                // behind them either, and ClassroomHub.JoinSession does its own sessionId-scoped
+                // check for this purpose in place of the normal participant check.
+                if (purpose == "guest-classroom")
+                {
+                    return;
+                }
+
+                var userIdClaim = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier);
+                if (!Guid.TryParse(userIdClaim, out var userId))
+                {
+                    context.Fail("Token is missing a valid subject.");
+                    return;
+                }
+
+                var authService = context.HttpContext.RequestServices.GetRequiredService<IAuthService>();
+                iucs.ace.application.Dto.Auth.CurrentAccessSnapshot? access;
+                try
+                {
+                    access = await authService.GetCurrentAccessAsync(userId, context.HttpContext.RequestAborted);
+                }
+                catch (Exception ex) when (!context.HttpContext.RequestAborted.IsCancellationRequested)
+                {
+                    // A DB hiccup here (slow query, exhausted connection pool under class-time
+                    // load) used to throw out of this handler, which JwtBearer turns into a 401 —
+                    // and the frontend treats any 401 as "session over": it clears the token and
+                    // hard-redirects to /login, tearing down a live class mid-lesson. Reported
+                    // live as "the LMS kept throwing me out" during an evening batch. The token
+                    // itself already passed signature + lifetime validation, so fall back to the
+                    // claims it was issued with for this one request; the next request that
+                    // reaches the DB re-applies any revocation as before.
+                    context.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>()
+                        .CreateLogger("JwtBearer")
+                        .LogWarning(ex, "Live access re-check failed for user {UserId}; using token claims for this request.", userId);
+                    return;
+                }
+
+                if (access is null || access.Status != UserStatus.Active)
+                {
+                    context.Fail("This account is no longer active.");
+                    return;
+                }
+
+                var pinStamp = context.Principal?.FindFirstValue(iucs.ace.application.Common.SessionStamp.ClaimType);
+                if (pinStamp is not null && pinStamp != access.PinStamp)
+                {
+                    context.Fail("The PIN changed. Sign in again.");
+                    return;
+                }
+
+                // A "view as parent" token also stands for the staff member looking: if they've
+                // since been deactivated or lost User Management view (or the account is no
+                // longer a parent), the session ends on its very next request -- same live
+                // re-check as above, applied to the person actually behind it.
+                var viewAsActorClaim = context.Principal?.FindFirstValue(iucs.ace.application.Common.ViewAsParent.ActorClaimType);
+                if (viewAsActorClaim is not null)
+                {
+                    if (!Guid.TryParse(viewAsActorClaim, out var actorId) || access.Role == UserRole.Admin)
+                    {
+                        context.Fail("This view-as session is no longer valid.");
+                        return;
+                    }
+
+                    var actor = await authService.GetCurrentAccessAsync(actorId, context.HttpContext.RequestAborted);
+                    // Staff/teacher accounts: Admin only (see AuthService.StartViewAsParentAsync).
+                    var actorAllowed = actor is not null
+                        && actor.Status == UserStatus.Active
+                        && (actor.Role == UserRole.Admin
+                            || (access.Role == UserRole.Parent
+                                && actor.Permissions.Contains(iucs.ace.application.Common.ViewAsParent.RequiredPermission)));
+                    if (!actorAllowed)
+                    {
+                        context.Fail("You no longer have access to view this account.");
+                        return;
+                    }
+                }
+
+                if (context.Principal!.Identity is ClaimsIdentity identity)
+                {
+                    // The role claim drives [Authorize(Roles = ...)] checks; Admin already gets
+                    // every permission implicitly (PermissionAuthorizationHandler), so it carries
+                    // none of these claims to begin with — nothing to refresh for that role.
+                    foreach (var claim in identity.FindAll(ClaimTypes.Role).ToList())
+                    {
+                        identity.RemoveClaim(claim);
+                    }
+                    identity.AddClaim(new Claim(ClaimTypes.Role, access.Role.ToString()));
+
+                    foreach (var claim in identity.FindAll(JwtTokenService.PermissionClaimType).ToList())
+                    {
+                        identity.RemoveClaim(claim);
+                    }
+                    identity.AddClaims(access.Permissions.Select(p => new Claim(JwtTokenService.PermissionClaimType, p)));
+                }
+            },
+        };
+    });
+
+// In-memory cache for read-heavy, rarely-changing lookups (email template rendering
+// today; see EmailTemplateService) — process-local, fine for the current
+// single-instance deployment.
+builder.Services.AddMemoryCache();
+
+// Real-time classroom layer (roster, whiteboard sync, quizzes, celebrations)
+builder.Services.AddSignalR();
+
+// Live Server Monitoring push (replaces the dashboard's client-side poll)
+builder.Services.AddSingleton<iucs.ace.api.Hubs.MonitoringConnectionTracker>();
+builder.Services.AddHostedService<iucs.ace.api.Services.MonitoringBroadcastService>();
+
+// Brute-force protection on login: framework-provided rate limiting (built into
+// ASP.NET Core since .NET 7, no extra package). Rejects immediately over the limit
+// rather than queuing, so a flood gets a fast 429 instead of stacking up requests.
+// Partitioned per client IP so one attacker can't lock out everyone else.
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("login", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 10,
+                Window = TimeSpan.FromMinutes(5),
+                QueueLimit = 0,
+            }));
+    // Anti-spam on the public store "Enroll now" form — same shape as "login" but a
+    // looser limit, since this is legitimate-traffic throttling, not brute-force defense.
+    // Anonymous /pay/{token} admission payment page: legitimate parents open it a handful of
+    // times, so this only needs to blunt token guessing and gateway-link spam.
+    options.AddPolicy("admission-payment", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 30,
+                Window = TimeSpan.FromMinutes(5),
+                QueueLimit = 0,
+            }));
+    // Anonymous website enquiry form (marketing leads).
+    options.AddPolicy("lead-capture", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 5,
+                Window = TimeSpan.FromMinutes(10),
+                QueueLimit = 0,
+            }));
+    options.AddPolicy("store-inquiry", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 5,
+                Window = TimeSpan.FromMinutes(10),
+                QueueLimit = 0,
+            }));
+    // Looking up free demo times reads only, once per day a parent or the office looks at.
+    options.AddPolicy("demo-availability", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 60,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+            }));
+    // Teacher details form: private link, but several teachers may fill it on one office connection.
+    options.AddPolicy("teacher-form", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 30,
+                Window = TimeSpan.FromMinutes(10),
+                QueueLimit = 0,
+            }));
+    // Public account deletion request form.
+    options.AddPolicy("account-deletion", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 5,
+                Window = TimeSpan.FromMinutes(10),
+                QueueLimit = 0,
+            }));
+    // Self-service PIN reset (forgot-pin/reset-pin): anonymous and email-enumeration-adjacent
+    // like "login", so it gets the same brute-force-defense shape rather than the looser
+    // "store-inquiry" one.
+    options.AddPolicy("pin-reset", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 10,
+                Window = TimeSpan.FromMinutes(5),
+                QueueLimit = 0,
+            }));
+    // Public demo join redirect: legitimate traffic can legitimately retry a handful of times
+    // (a parent reloading, or clicking their own link plus each invitee's from one household/
+    // IP), but booking ids aren't secret once a link exists, so this still caps blind GUID
+    // enumeration against the endpoint -- looser than "login"/"pin-reset" since there's no
+    // credential to brute-force here, just a link to guess.
+    // Meta calls the WhatsApp webhook from a few addresses, so the limit is generous.
+    options.AddPolicy("whatsapp-webhook", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 600,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+            }));
+
+    options.AddPolicy("demo-join", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 30,
+                Window = TimeSpan.FromMinutes(5),
+                QueueLimit = 0,
+            }));
+});
+
+// Authorization: module/action permission policies (Admin passes implicitly)
+builder.Services.AddAuthorization();
+builder.Services.AddSingleton<IAuthorizationPolicyProvider, PermissionPolicyProvider>();
+builder.Services.AddSingleton<IAuthorizationHandler, PermissionAuthorizationHandler>();
+
+// Origins must be exact scheme+host values (no trailing slash, no paths); a
+// trailing slash never matches the browser's Origin header, so trim it here.
+var allowedOrigins = (builder.Configuration
+    .GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [])
+    .Select(origin => origin?.Trim().TrimEnd('/') ?? string.Empty)
+    .Where(origin => origin.Length > 0)
+    .ToArray();
+if (allowedOrigins.Contains("*"))
+{
+    // The policy below uses AllowCredentials(), which the CORS protocol forbids
+    // combining with a wildcard origin — surface the fix instead of the framework's
+    // generic startup crash.
+    throw new InvalidOperationException(
+        "Cors:AllowedOrigins must list explicit origins — '*' is not allowed because the CORS policy " +
+        "sends credentials. Set Cors__AllowedOrigins__0 to the frontend's URL, e.g. https://app.example.com.");
+}
+builder.Services.AddCors(options =>
+    options.AddDefaultPolicy(policy =>
+        policy.WithOrigins(allowedOrigins)
+            .AllowAnyHeader()
+            .WithMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
+            .AllowCredentials()
+            // Local storage's part-upload endpoint answers each part with its ETag, which the
+            // browser's upload code must be able to read (S3 exposes it via the bucket's CORS).
+            .WithExposedHeaders("ETag")
+            // Browsers re-sent a preflight before nearly every API call; let them reuse it.
+            .SetPreflightMaxAge(TimeSpan.FromHours(2))));
+
+// Reported live as "APIs take 7 seconds": session lists were several MB of JSON. Compressing
+// JSON responses cuts them roughly tenfold on the wire.
+builder.Services.AddResponseCompression(options =>
+{
+    options.EnableForHttps = true;
+    options.Providers.Add<Microsoft.AspNetCore.ResponseCompression.BrotliCompressionProvider>();
+    options.Providers.Add<Microsoft.AspNetCore.ResponseCompression.GzipCompressionProvider>();
+});
+builder.Services.Configure<Microsoft.AspNetCore.ResponseCompression.BrotliCompressionProviderOptions>(o => o.Level = System.IO.Compression.CompressionLevel.Fastest);
+builder.Services.Configure<Microsoft.AspNetCore.ResponseCompression.GzipCompressionProviderOptions>(o => o.Level = System.IO.Compression.CompressionLevel.Fastest);
+
+var app = builder.Build();
+
+// `dotnet iucs.ace.api.dll storage-migrate --to local|s3`: copy uploaded files between S3
+// and the local folder, then exit without starting the web server (see StorageMigration).
+if (StorageMigration.IsRequested(args))
+{
+    Environment.ExitCode = await StorageMigration.RunAsync(args, app.Services, app.Configuration);
+    return;
+}
+
+if (SecurityRules.PinVaultWarning(app.Configuration["PinVault:Key"], app.Environment.IsDevelopment()) is { } pinVaultWarning)
+{
+    app.Logger.LogWarning("{Warning}", pinVaultWarning);
+}
+
+// Must run before anything that reads Connection.RemoteIpAddress (the rate limiters): behind the
+// TLS-terminating reverse proxy every request otherwise reports the proxy's IP. Only trusted
+// proxies are believed, so a caller cannot pick its own address with X-Forwarded-For.
+app.UseForwardedHeaders(SecurityRules.TrustedProxyOptions(app.Configuration));
+app.UseResponseCompression();
+
+app.UseMiddleware<ExceptionHandlingMiddleware>();
+
+if (app.Environment.IsDevelopment())
+{
+    app.MapOpenApi();
+    app.MapScalarApiReference();
+}
+else
+{
+    // In development the SPA calls the plain-HTTP port; redirecting to HTTPS
+    // breaks CORS preflight requests, so only redirect outside development.
+    app.UseHttpsRedirection();
+    app.UseHsts();
+
+    // Security headers: scoped to non-development so they never fight the dev-only
+    // Scalar/OpenAPI UI, which needs inline scripts/styles a strict CSP would block.
+    // This is a pure JSON API in production, so the policy can be tight.
+    app.Use(async (context, next) =>
+    {
+        context.Response.Headers.Append("X-Content-Type-Options", "nosniff");
+        context.Response.Headers.Append("X-Frame-Options", "DENY");
+        context.Response.Headers.Append("Referrer-Policy", "strict-origin-when-cross-origin");
+        context.Response.Headers.Append("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
+        await next();
+    });
+}
+
+app.UseCors();
+
+app.UseAuthentication();
+// "View as parent" sessions are look-only: refuse their writes/joins before authorization runs.
+app.UseMiddleware<ViewAsReadOnlyMiddleware>();
+app.UseAuthorization();
+app.UseRateLimiter();
+
+app.MapControllers();
+app.MapHub<iucs.ace.api.Hubs.ClassroomHub>("/hubs/classroom");
+app.MapHub<iucs.ace.api.Hubs.MonitoringHub>("/hubs/monitoring");
+
+app.MapGet("/health", () => Results.Ok(new { status = "ok", timestampUtc = DateTime.UtcNow }));
+
+// Deliberately outside /api and unauthenticated -- the whole point of a short link is that
+// whoever receives it (a parent with no account, on any device) can just tap it. Redirects
+// straight to the real target (e.g. a personal Jitsi join URL with its own signed token)
+// rather than round-tripping through the SPA first.
+app.MapGet("/m/{slug}", async (
+    string slug,
+    iucs.ace.application.Services.IShortLinkService shortLinks,
+    HttpContext context,
+    CancellationToken cancellationToken) =>
+{
+    // A share channel's own link-preview bot (WhatsApp/iMessage/email client fetching this URL
+    // the instant it's pasted, to build a preview card) or an intermediary proxy has no business
+    // caching this redirect -- the whole point of resolving through here on every click (rather
+    // than handing out the final target directly) is that it stays live no matter how long ago
+    // it was shared. Without an explicit no-store, a cached hop here would freeze whoever
+    // actually taps the link onto whatever was resolved at share time instead of click time.
+    context.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
+    context.Response.Headers.Pragma = "no-cache";
+
+    var target = await shortLinks.ResolveAsync(slug, cancellationToken);
+    return target is null
+        ? Results.NotFound("This link has expired or doesn't exist.")
+        : Results.Redirect(target, permanent: false);
+});
+
+await DatabaseInitializer.InitializeAsync(app.Services, app.Configuration);
+
+// The S3-or-local choice saved on Admin → Settings → File storage.
+await app.Services.GetRequiredService<StorageProviderSwitch>().LoadAsync(app.Services);
+
+// Browser-direct (multipart) uploads need the bucket itself to allow the portal's origin. Done
+// whenever S3 is configured, so switching to it from the Settings page works straight away.
+if (s3Storage is not null)
+{
+    _ = Task.Run(() => s3Storage.EnsureBrowserUploadCorsAsync(
+        allowedOrigins, app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("BucketCors")));
+}
+
+app.Run();

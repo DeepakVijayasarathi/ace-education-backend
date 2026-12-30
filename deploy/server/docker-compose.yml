@@ -1,0 +1,149 @@
+# Everything on the ACE server. Lives at /opt/ace; values come from /opt/ace/.env (chmod 600, never committed).
+# Only ports 80 and 443 are public. Every other service is reached through the proxy.
+name: ace
+x-base: &base
+  restart: unless-stopped
+  networks: [ace]
+
+services:
+  postgres:
+    <<: *base
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ace
+      POSTGRES_USER: ${POSTGRES_USER:?}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes: ["./data/postgres:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d ace"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    <<: *base
+    image: ace-api:latest
+    pull_policy: never
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_HTTP_PORTS: "8080"
+      ConnectionStrings__AceDb: Host=postgres;Port=5432;Database=ace;Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}
+      Database__MigrateOnStartup: "true"
+      Jwt__Issuer: ace-education
+      Jwt__Audience: ace-education-portals
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:?}
+      # Used only while the database has no admin.
+      Seed__AdminEmail: ${SEED_ADMIN_EMAIL:?}
+      Seed__AdminPin: ${SEED_ADMIN_PIN:?}
+      Seed__AdminFirstName: ACE Education
+      Seed__AdminLastName: Admin
+      # Never change this one: saved PINs and WhatsApp secrets are encrypted with it.
+      PinVault__Key: ${PINVAULT_KEY:?}
+      Cors__AllowedOrigins__0: https://${PORTAL_HOST:?}
+      Cors__AllowedOrigins__1: https://${PORTAL_HOST}
+      Frontend__BaseUrl: https://${PORTAL_HOST}
+      Payments__PayNowBaseUrl: https://${PORTAL_HOST}
+      Api__BaseUrl: https://${API_HOST:?}
+      Storage__Provider: Local
+      Storage__LocalPath: /app/uploads
+      # Server Monitoring page. No SSH values on purpose: the app must not be able to log in to its own server.
+      Monitoring__PrometheusBaseUrl: http://prometheus:9090
+      Monitoring__Servers__0__Name: ACE server
+      Monitoring__Servers__0__Hostname: ${PORTAL_HOST}
+      Monitoring__Servers__0__Instance: ace-server
+    volumes: ["./data/uploads:/app/uploads"]
+
+  web:
+    <<: *base
+    image: ace-web:latest
+    pull_policy: never
+
+  proxy:
+    <<: *base
+    image: jc21/nginx-proxy-manager:2.17.1
+    ports: ["80:80", "443:443", "127.0.0.1:81:81"]
+    environment:
+      INITIAL_ADMIN_EMAIL: ${TOOLS_EMAIL:?}
+      INITIAL_ADMIN_PASSWORD: ${PROXY_PASSWORD:?}
+    volumes: ["./data/proxy:/data", "./data/letsencrypt:/etc/letsencrypt"]
+
+  jenkins:
+    <<: *base
+    build: ./jenkins
+    image: ace-jenkins:latest
+    # Root plus the Docker socket: whoever controls Jenkins controls this server. Keep its password strong.
+    user: root
+    environment:
+      JAVA_OPTS: >-
+        -Xmx640m -Djenkins.install.runSetupWizard=false -Dhudson.plugins.git.GitSCM.ALLOW_LOCAL_CHECKOUT=true
+      CASC_JENKINS_CONFIG: /casc.yaml
+      JENKINS_ADMIN_PASSWORD: ${JENKINS_PASSWORD:?}
+      JENKINS_URL: https://${JENKINS_HOST:?}/
+    volumes:
+      - ./data/jenkins:/var/jenkins_home
+      - ./jenkins/casc.yaml:/casc.yaml:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /srv/git:/srv/git:ro
+      # The same path inside and outside, so "docker compose" run by Jenkins finds the same files.
+      - ./docker-compose.yml:/opt/ace/docker-compose.yml:ro
+      - ./.env:/opt/ace/.env:ro
+
+  pgadmin:
+    <<: *base
+    image: dpage/pgadmin4:9.20
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${TOOLS_EMAIL}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:?}
+      PGADMIN_CONFIG_UPGRADE_CHECK_ENABLED: "False"
+      GUNICORN_THREADS: "10"
+    volumes:
+      - ./data/pgadmin:/var/lib/pgadmin
+      - ./pgadmin-servers.json:/pgadmin4/servers.json:ro
+
+  monitor:
+    <<: *base
+    image: henrygd/beszel:0.21.2
+    environment:
+      USER_EMAIL: ${TOOLS_EMAIL}
+      USER_PASSWORD: ${MONITOR_PASSWORD:?}
+      APP_URL: https://${MONITOR_HOST:?}
+    volumes: ["./data/beszel:/beszel_data", "./data/beszel-socket:/beszel_socket"]
+
+  monitor-agent:
+    image: henrygd/beszel-agent:0.21.2
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      LISTEN: /beszel_socket/beszel.sock
+      KEY: ${MONITOR_AGENT_KEY:-}
+    volumes: ["./data/beszel-socket:/beszel_socket", "/var/run/docker.sock:/var/run/docker.sock:ro"]
+
+  # The three below give the admin portal's Server Monitoring page its numbers.
+  prometheus:
+    <<: *base
+    image: prom/prometheus:v3.17.0
+    user: "65534"
+    command: [--config.file=/etc/prometheus/prometheus.yml, --storage.tsdb.path=/prometheus, --storage.tsdb.retention.time=15d, --storage.tsdb.retention.size=2GB]
+    volumes: ["./metrics:/etc/prometheus:ro", "./data/prometheus:/prometheus"]
+
+  node-exporter:
+    <<: *base
+    image: prom/node-exporter:v1.13.1
+    pid: host
+    command: [--path.rootfs=/host, --no-collector.netdev, --no-collector.netclass, --collector.textfile.directory=/metrics]
+    volumes: ["/:/host:ro,rslave", "./data/metrics:/metrics:ro"]
+
+  postgres-exporter:
+    <<: *base
+    image: prometheuscommunity/postgres-exporter:v0.21.1
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      DATA_SOURCE_URI: postgres:5432/ace?sslmode=disable
+      DATA_SOURCE_USER: ${POSTGRES_USER}
+      DATA_SOURCE_PASS: ${POSTGRES_PASSWORD}
+
+networks:
+  ace: { name: ace }

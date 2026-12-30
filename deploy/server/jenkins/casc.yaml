@@ -1,0 +1,22 @@
+jenkins:
+  systemMessage: "ACE Education (I) deployments. A push to the server's git store starts a build within two minutes."
+  numExecutors: 1
+  securityRealm:
+    local:
+      allowsSignup: false
+      users: [{ id: admin, password: "${JENKINS_ADMIN_PASSWORD}" }]
+  authorizationStrategy:
+    loggedInUsersCanDoAnything: { allowAnonymousRead: false }
+unclassified:
+  location: { url: "${JENKINS_URL}" }
+jobs:
+  - script: |
+      ['backend', 'frontend'].each { part ->
+        pipelineJob('ace-' + part) {
+          logRotator { numToKeep(20) }
+          definition { cpsScm { scriptPath('Jenkinsfile'); scm { git {
+            remote { url('file:///srv/git/ace-' + part + '.git') }
+            branch('*/main')
+          } } } }
+        }
+      }
