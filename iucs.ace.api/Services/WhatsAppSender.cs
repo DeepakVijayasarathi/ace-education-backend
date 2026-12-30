@@ -167,6 +167,25 @@ namespace iucs.ace.api.Services
             }
         }
 
+        public async Task DeleteTemplateAsync(string name, CancellationToken cancellationToken = default)
+        {
+            var account = await TemplateAccountAsync(cancellationToken);
+            try
+            {
+                using var response = await CallAsync(account, HttpMethod.Delete,
+                    $"{account.BusinessAccountId}/message_templates?name={Uri.EscapeDataString(name)}", null, cancellationToken);
+                if (response.IsSuccessStatusCode) return;
+                var error = Failure((int)response.StatusCode, await response.Content.ReadAsStringAsync(cancellationToken));
+                _logger.LogWarning("WhatsApp template {Template} could not be deleted: {Error}", name, error.Message);
+                throw new DomainValidationException($"WhatsApp did not delete this template. {error.Message}");
+            }
+            catch (Exception ex) when (ex is HttpRequestException || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
+            {
+                _logger.LogWarning(ex, "WhatsApp template could not be deleted");
+                throw new DomainValidationException("WhatsApp did not answer. Please try again in a minute.");
+            }
+        }
+
         private async Task<Account> TemplateAccountAsync(CancellationToken cancellationToken)
         {
             var account = await AccountAsync(cancellationToken);

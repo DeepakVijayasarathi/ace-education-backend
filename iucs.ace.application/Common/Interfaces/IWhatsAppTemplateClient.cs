@@ -32,6 +32,9 @@ namespace iucs.ace.application.Common.Interfaces
         /// <summary>Sends a new template to Meta for approval.</summary>
         Task SubmitTemplateAsync(WhatsAppNewTemplate template, CancellationToken cancellationToken = default);
 
+        /// <summary>Removes a template from the account; it can no longer be used to send messages.</summary>
+        Task DeleteTemplateAsync(string name, CancellationToken cancellationToken = default);
+
         /// <summary>
         /// Returns the message id that delivery receipts refer to. <paramref name="buttonIds"/> come back
         /// when the matching button is tapped, first button first.

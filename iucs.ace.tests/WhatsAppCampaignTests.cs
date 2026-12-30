@@ -50,6 +50,14 @@ namespace iucs.ace.tests
                 return Task.CompletedTask;
             }
 
+            public readonly List<string> Deleted = [];
+
+            public Task DeleteTemplateAsync(string name, CancellationToken cancellationToken = default)
+            {
+                Deleted.Add(name);
+                return Task.CompletedTask;
+            }
+
             public Task<string> SendTemplateAsync(string toPhone, string template, string language, IReadOnlyDictionary<string, string> variables, IReadOnlyList<string> buttonIds, CancellationToken cancellationToken = default)
             {
                 if (Fail(toPhone) is { } error) throw error;

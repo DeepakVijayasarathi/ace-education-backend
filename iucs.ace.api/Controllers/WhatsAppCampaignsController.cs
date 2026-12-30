@@ -41,6 +41,14 @@ namespace iucs.ace.api.Controllers
             return NoContent();
         }
 
+        [HttpDelete("templates/{name}")]
+        [HasPermission(PermissionModule.Communication, PermissionAction.Delete)]
+        public async Task<IActionResult> DeleteTemplate(string name, CancellationToken cancellationToken)
+        {
+            await _templates.DeleteTemplateAsync(name, cancellationToken);
+            return NoContent();
+        }
+
         [HttpGet("log")]
         [HasPermission(PermissionModule.Communication, PermissionAction.View)]
         public async Task<ActionResult<IReadOnlyList<WhatsAppLogMessageDto>>> Log(CancellationToken cancellationToken) =>
