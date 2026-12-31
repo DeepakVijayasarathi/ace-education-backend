@@ -31,6 +31,15 @@ namespace iucs.ace.application.Dto.WhatsApp
         public int Failed { get; set; }
         public int Skipped { get; set; }
         public int Interested { get; set; }
+
+        /// <summary>People blocked by Meta's per-person limit who can still get their one retry.</summary>
+        public int Retryable { get; set; }
+
+        /// <summary>When the last of them may be tried again.</summary>
+        public DateTime? RetryFromUtc { get; set; }
+
+        /// <summary>The retry goes out by itself.</summary>
+        public bool AutoRetry { get; set; }
     }
 
     /// <summary>Meta's daily sending limit. PerDay is null when unlimited or unknown; Tier tells which.</summary>
@@ -192,6 +201,11 @@ namespace iucs.ace.application.Dto.WhatsApp
         public string? Footer { get; set; }
 
         public List<string> QuickReplies { get; set; } = [];
+    }
+
+    public class SetWhatsAppAutoRetryRequest
+    {
+        public bool On { get; set; }
     }
 
     public class SetWhatsAppCampaignStatusRequest

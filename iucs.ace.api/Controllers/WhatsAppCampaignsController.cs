@@ -92,6 +92,15 @@ namespace iucs.ace.api.Controllers
             return NoContent();
         }
 
+        /// <summary>Whether people blocked by Meta's per-person limit get one more try, 24 hours after the first.</summary>
+        [HttpPut("{id:guid}/auto-retry")]
+        [HasPermission(PermissionModule.Communication, PermissionAction.Edit)]
+        public async Task<IActionResult> SetAutoRetry(Guid id, SetWhatsAppAutoRetryRequest request, CancellationToken cancellationToken)
+        {
+            await _campaigns.SetAutoRetryAsync(id, request.On, cancellationToken);
+            return NoContent();
+        }
+
         [HttpDelete("{id:guid}")]
         [HasPermission(PermissionModule.Communication, PermissionAction.Delete)]
         public async Task<IActionResult> Delete(Guid id, CancellationToken cancellationToken)

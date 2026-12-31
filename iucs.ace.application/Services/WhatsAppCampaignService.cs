@@ -36,6 +36,9 @@ namespace iucs.ace.application.Services
         Task SubmitTemplateAsync(CreateWhatsAppTemplateRequest request, CancellationToken cancellationToken = default);
         Task SetStatusAsync(Guid campaignId, WhatsAppCampaignStatus status, CancellationToken cancellationToken = default);
 
+        /// <summary>Whether people blocked by Meta's per-person limit get one more try. Only for a single send that was not cancelled.</summary>
+        Task SetAutoRetryAsync(Guid campaignId, bool on, CancellationToken cancellationToken = default);
+
         /// <summary>Soft-deletes the campaign. Refused while it is still scheduled, sending or active — cancel or pause it first.</summary>
         Task DeleteAsync(Guid campaignId, CancellationToken cancellationToken = default);
 
@@ -140,6 +143,14 @@ namespace iucs.ace.application.Services
                 .GroupBy(m => m.CampaignId).Select(g => new { g.Key, Count = g.Count() })
                 .ToDictionaryAsync(g => g.Key, g => g.Count, cancellationToken);
 
+            var retryUntil = DateTime.UtcNow - RetryUntil;
+            var retryable = await Messages.Query()
+                .Where(m => ids.Contains(m.CampaignId) && m.Status == WhatsAppMessageStatus.Failed && m.RetriedAtUtc == null
+                    && m.SentAtUtc >= retryUntil && m.Error != null && m.Error.Contains(PersonLimit)
+                    && m.Campaign.Trigger == WhatsAppCampaignTrigger.Once && m.Campaign.Status != WhatsAppCampaignStatus.Cancelled)
+                .GroupBy(m => m.CampaignId).Select(g => new { g.Key, Count = g.Count(), Last = g.Max(m => m.SentAtUtc) })
+                .ToDictionaryAsync(g => g.Key, cancellationToken);
+
             var integration = await WhatsAppIntegrationAsync(cancellationToken);
             var config = ConfigOf(integration);
 
@@ -178,6 +189,9 @@ namespace iucs.ace.application.Services
                         Failed = Of(WhatsAppMessageStatus.Failed),
                         Skipped = Of(WhatsAppMessageStatus.Skipped),
                         Interested = interested.GetValueOrDefault(c.Id),
+                        AutoRetry = c.AutoRetry,
+                        Retryable = retryable.GetValueOrDefault(c.Id)?.Count ?? 0,
+                        RetryFromUtc = retryable.GetValueOrDefault(c.Id)?.Last + PersonLimitWait,
                     };
                 }).ToList(),
             };
@@ -526,12 +540,23 @@ namespace iucs.ace.application.Services
 
         // ---------------------------------------------------------------- queue
 
+        public async Task SetAutoRetryAsync(Guid campaignId, bool on, CancellationToken cancellationToken = default)
+        {
+            if (await Campaigns.ExecuteUpdateAsync(
+                    c => c.Id == campaignId && c.Trigger == WhatsAppCampaignTrigger.Once && c.Status != WhatsAppCampaignStatus.Cancelled,
+                    s => s.SetProperty(c => c.AutoRetry, on), cancellationToken) == 0)
+                throw new ConflictException("This campaign cannot be retried. Refresh to see its latest status.");
+        }
+
+        /// <summary>How long after the first try a retry is still worth sending, for example after a server problem.</summary>
+        private static readonly TimeSpan RetryUntil = TimeSpan.FromHours(72);
+
         /// <summary>Puts people blocked by Meta's per-person limit back in the queue, once each.</summary>
         private async Task<int> QueueRetriesAsync(DateTime nowUtc, CancellationToken cancellationToken)
         {
             var before = nowUtc - PersonLimitWait;
             // Not after days of downtime: the offer is old news by then.
-            var after = before.AddHours(-48);
+            var after = nowUtc - RetryUntil;
             var campaigns = await Messages.Query()
                 .Where(m => m.Status == WhatsAppMessageStatus.Failed && m.RetriedAtUtc == null && m.SentAtUtc <= before && m.SentAtUtc >= after
                     && m.Error != null && m.Error.Contains(PersonLimit) && m.Campaign.AutoRetry

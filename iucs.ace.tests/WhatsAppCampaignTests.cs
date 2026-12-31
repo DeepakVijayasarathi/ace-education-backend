@@ -761,13 +761,17 @@ namespace iucs.ace.tests
         {
             await ParentsAsync(2);
             var request = Request();
-            request.AutoRetry = autoRetry;
             var id = await _service.CreateAsync(request);
             await RunAsync();
             var blocked = (await _db.Context.WhatsAppCampaignMessages.AsNoTracking().FirstAsync()).ProviderMessageId!;
             byte[] Blocked(string wamid) => Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(Receipt(wamid, "failed"))
                 .Replace("Undeliverable", "This message was not delivered to maintain healthy ecosystem engagement."));
             await _service.ApplyReceiptsAsync(Blocked(blocked));
+            var offered = await CampaignAsync(id);
+            Assert.Equal((1, false), (offered.Retryable, offered.AutoRetry));
+            Assert.InRange(offered.RetryFromUtc!.Value, DateTime.UtcNow.AddHours(23.9), DateTime.UtcNow.AddHours(24));
+            await _service.SetAutoRetryAsync(id, true);
+            await _service.SetAutoRetryAsync(id, autoRetry);
 
             await RunAsync(DateTime.UtcNow.AddHours(23));
             Assert.Equal(2, _client.Sent.Count);
@@ -780,7 +784,8 @@ namespace iucs.ace.tests
 
             // Only once, even when Meta blocks it again.
             await _service.ApplyReceiptsAsync(Blocked("wamid.3"));
-            Assert.Equal(1, (await CampaignAsync(id)).Failed);
+            var after = await CampaignAsync(id);
+            Assert.Equal((1, 0), (after.Failed, after.Retryable));
             await RunAsync(DateTime.UtcNow.AddHours(50));
             Assert.Equal(3, _client.Sent.Count);
         }
