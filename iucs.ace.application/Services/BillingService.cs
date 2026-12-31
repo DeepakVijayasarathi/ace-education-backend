@@ -150,8 +150,8 @@ namespace iucs.ace.application.Services
             SavePaymentMappingRequest request,
             CancellationToken cancellationToken = default)
         {
-            var parent = await _unitOfWork.Repository<ParentProfile>()
-                .FirstOrDefaultAsync(p => p.UserId == request.ParentUserId, cancellationToken)
+            var parent = await _unitOfWork.Repository<StudentProfile>()
+                .FirstOrDefaultAsync(p => p.UserId == request.StudentUserId, cancellationToken)
                 ?? throw new NotFoundException("No parent profile is linked to that account.");
 
             var accountExists = await _unitOfWork.Repository<PaymentAccount>()
@@ -162,9 +162,9 @@ namespace iucs.ace.application.Services
             }
 
             parent.PaymentAccountId = request.PaymentAccountId;
-            _unitOfWork.Repository<ParentProfile>().Update(parent);
+            _unitOfWork.Repository<StudentProfile>().Update(parent);
 
-            await _auditLog.StageAsync(AuditAction.Update, nameof(ParentProfile), parent.Id.ToString(),
+            await _auditLog.StageAsync(AuditAction.Update, nameof(StudentProfile), parent.Id.ToString(),
                 $"Mapped to payment account {request.PaymentAccountId}", cancellationToken);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
         }
@@ -419,8 +419,8 @@ namespace iucs.ace.application.Services
                 .Include(i => i.Child)
                 .Include(i => i.Course)
                 .Include(i => i.Department)
-                .Include(i => i.ParentProfile).ThenInclude(p => p.User)
-                .Include(i => i.ParentProfile).ThenInclude(p => p.Children)
+                .Include(i => i.StudentProfile).ThenInclude(p => p.User)
+                .Include(i => i.StudentProfile).ThenInclude(p => p.Child)
                 .Include(i => i.Subscription).ThenInclude(s => s!.Child)
                 .Include(i => i.Subscription).ThenInclude(s => s!.PackagePlan).ThenInclude(p => p.Course);
 
@@ -443,7 +443,7 @@ namespace iucs.ace.application.Services
 
             if (parentProfileId.HasValue)
             {
-                query = query.Where(i => i.ParentProfileId == parentProfileId.Value);
+                query = query.Where(i => i.StudentProfileId == parentProfileId.Value);
             }
 
             // An admission counselor's Payment Tracking shows only her own collections (client
@@ -459,8 +459,8 @@ namespace iucs.ace.application.Services
                 var term = search.Trim().ToLowerInvariant();
                 // Follow the same child, subscription child, and family fallback as the invoice DTO.
                 query = query.Where(i => i.InvoiceNumber.ToLower().Contains(term)
-                    || (i.ParentProfile.User.FirstName + " " + i.ParentProfile.User.LastName).ToLower().Contains(term)
-                    || i.ParentProfile.User.Email.ToLower().Contains(term)
+                    || (i.StudentProfile.User.FirstName + " " + i.StudentProfile.User.LastName).ToLower().Contains(term)
+                    || i.StudentProfile.User.Email.ToLower().Contains(term)
                     || i.Department.Name.ToLower().Contains(term)
                     || (i.Course != null && i.Course.Name.ToLower().Contains(term))
                     || (i.Course == null && i.Subscription != null && i.Subscription.PackagePlan.Course != null
@@ -469,7 +469,7 @@ namespace iucs.ace.application.Services
                         ? (i.Child.FirstName + " " + i.Child.LastName).ToLower().Contains(term)
                         : i.Subscription != null && i.Subscription.Child != null
                             ? (i.Subscription.Child.FirstName + " " + i.Subscription.Child.LastName).ToLower().Contains(term)
-                            : i.ParentProfile.Children.Any(c => (c.FirstName + " " + c.LastName).ToLower().Contains(term))));
+                            : i.StudentProfile.Child != null && (i.StudentProfile.Child.FirstName + " " + i.StudentProfile.Child.LastName).ToLower().Contains(term)));
             }
 
             var totalCount = await query.CountAsync(cancellationToken);
@@ -529,16 +529,16 @@ namespace iucs.ace.application.Services
         /// unbranded document. A parent can only download their own invoice.
         /// </summary>
         public async Task<(byte[] Content, string FileName)> GenerateParentInvoicePdfAsync(
-            Guid parentUserId,
+            Guid studentUserId,
             Guid invoiceId,
             CancellationToken cancellationToken = default)
         {
-            var parent = await _unitOfWork.Repository<ParentProfile>()
-                .FirstOrDefaultAsync(p => p.UserId == parentUserId, cancellationToken)
+            var parent = await _unitOfWork.Repository<StudentProfile>()
+                .FirstOrDefaultAsync(p => p.UserId == studentUserId, cancellationToken)
                 ?? throw new NotFoundException("No parent profile is linked to the current account.");
 
             var invoice = await WithDtoIncludes(_unitOfWork.Repository<Invoice>().Query())
-                .FirstOrDefaultAsync(i => i.Id == invoiceId && i.ParentProfileId == parent.Id, cancellationToken)
+                .FirstOrDefaultAsync(i => i.Id == invoiceId && i.StudentProfileId == parent.Id, cancellationToken)
                 ?? throw new NotFoundException(nameof(Invoice), invoiceId);
 
             var data = await BuildInvoicePdfDataAsync(invoice, cancellationToken);
@@ -549,7 +549,7 @@ namespace iucs.ace.application.Services
         /// <summary>Shared by GenerateInvoicePdfAsync and GenerateParentInvoicePdfAsync — both put
         /// the same "Bill of Supply" PDF in front of the caller, just with different ownership
         /// rules on which invoice they're allowed to reach. <paramref name="invoice"/> must come
-        /// from a query built on <see cref="WithDtoIncludes"/> (Course, ParentProfile.User,
+        /// from a query built on <see cref="WithDtoIncludes"/> (Course, StudentProfile.User,
         /// Subscription.PackagePlan.Course) or the navigation properties below will be null.</summary>
         private async Task<InvoicePdfData> BuildInvoicePdfDataAsync(Invoice invoice, CancellationToken cancellationToken)
         {
@@ -566,10 +566,10 @@ namespace iucs.ace.application.Services
             {
                 InvoiceNumber = invoice.InvoiceNumber,
                 IssuedAtUtc = invoice.IssuedAtUtc,
-                ParentName = invoice.ParentProfile?.User is null
+                ParentName = invoice.StudentProfile?.User is null
                     ? "—"
-                    : $"{invoice.ParentProfile.User.FirstName} {invoice.ParentProfile.User.LastName}".Trim(),
-                ParentPhone = invoice.ParentProfile?.User?.Phone,
+                    : $"{invoice.StudentProfile.User.FirstName} {invoice.StudentProfile.User.LastName}".Trim(),
+                ParentPhone = invoice.StudentProfile?.User?.Phone,
                 Description = invoice.Course?.Name ?? invoice.Subscription?.PackagePlan?.Course?.Name ?? "Course Fee",
                 // Subscription's own plan wins over the course, the OPPOSITE precedence from
                 // Description above. Invoice.CourseId is typically set on a subscription-driven
@@ -600,9 +600,9 @@ namespace iucs.ace.application.Services
             bool isAutoGenerated = false,
             bool notifyParent = true)
         {
-            var parent = await _unitOfWork.Repository<ParentProfile>()
-                .FirstOrDefaultAsync(p => p.Id == request.ParentProfileId, cancellationToken)
-                ?? throw new NotFoundException(nameof(ParentProfile), request.ParentProfileId);
+            var parent = await _unitOfWork.Repository<StudentProfile>()
+                .FirstOrDefaultAsync(p => p.Id == request.StudentProfileId, cancellationToken)
+                ?? throw new NotFoundException(nameof(StudentProfile), request.StudentProfileId);
 
             // Admin override (Payment Gateway Mapping): if this parent is pinned to a
             // specific account, route through it; otherwise fall back to the invoice's
@@ -627,7 +627,7 @@ namespace iucs.ace.application.Services
                 Currency = currency,
                 InrRate = inrRate,
                 InvoiceNumber = GenerateNumber("INV"),
-                ParentProfileId = request.ParentProfileId,
+                StudentProfileId = request.StudentProfileId,
                 ChildId = request.ChildId,
                 SubscriptionId = request.SubscriptionId,
                 CourseId = request.CourseId,
@@ -656,21 +656,21 @@ namespace iucs.ace.application.Services
             // it's the same parent-facing fee email as the daily due/overdue sweep
             // (SendPaymentRemindersAsync in BillingBackgroundService); leaving it ungated
             // meant every subscription renewal kept emailing the parent regardless of the toggle.
-            var parentUser = notifyParent && await NotificationToggles.IsEnabledAsync(_unitOfWork, NotificationToggles.FeeReminders, cancellationToken)
-                ? await _unitOfWork.Repository<ParentProfile>().Query()
-                    .Where(p => p.Id == invoice.ParentProfileId)
+            var studentUser = notifyParent && await NotificationToggles.IsEnabledAsync(_unitOfWork, NotificationToggles.FeeReminders, cancellationToken)
+                ? await _unitOfWork.Repository<StudentProfile>().Query()
+                    .Where(p => p.Id == invoice.StudentProfileId)
                     .Select(p => p.User)
                     .FirstOrDefaultAsync(cancellationToken)
                 : null;
-            if (parentUser is not null)
+            if (studentUser is not null)
             {
                 await NotifyUserAsync(
-                    parentUser,
+                    studentUser,
                     NotificationType.PaymentReminder,
                     "invoice-issued",
                     new Dictionary<string, string>
                     {
-                        ["ParentFirstName"] = parentUser.FirstName,
+                        ["ParentFirstName"] = studentUser.FirstName,
                         ["InvoiceNumber"] = invoice.InvoiceNumber,
                         ["Department"] = department.Name,
                         ["Amount"] = invoice.Amount.ToString("0.00"),
@@ -738,11 +738,11 @@ namespace iucs.ace.application.Services
 
             var payments = await _unitOfWork.Repository<PaymentTransaction>().Query()
                 .Where(t => t.PaidAtUtc != null && t.PaidAtUtc >= start && t.PaidAtUtc < end)
-                .Include(t => t.Invoice).ThenInclude(i => i.ParentProfile).ThenInclude(p => p.User)
+                .Include(t => t.Invoice).ThenInclude(i => i.StudentProfile).ThenInclude(p => p.User)
                 .ToListAsync(cancellationToken);
             var refunds = await _unitOfWork.Repository<Refund>().Query()
                 .Where(r => r.Status == RefundStatus.Processed && r.ProcessedAtUtc >= start && r.ProcessedAtUtc < end)
-                .Include(r => r.PaymentTransaction).ThenInclude(t => t.Invoice).ThenInclude(i => i.ParentProfile).ThenInclude(p => p.User)
+                .Include(r => r.PaymentTransaction).ThenInclude(t => t.Invoice).ThenInclude(i => i.StudentProfile).ThenInclude(p => p.User)
                 .ToListAsync(cancellationToken);
 
             var rows = payments
@@ -763,7 +763,7 @@ namespace iucs.ace.application.Services
             foreach (var row in rows)
             {
                 var invoice = row.Txn.Invoice;
-                var user = invoice.ParentProfile?.User;
+                var user = invoice.StudentProfile?.User;
                 csv.Append(string.Join(',',
                     row.At.ToString("yyyy-MM-dd HH:mm", inv), row.Type, Cell(invoice.InvoiceNumber),
                     Cell(user is null ? null : $"{user.FirstName} {user.LastName}".Trim()), Cell(user?.Email),
@@ -877,16 +877,16 @@ namespace iucs.ace.application.Services
             // same gap as SettleGatewayTransactionAsync had. Method-specific template so a cash
             // recording still reads as "cash payment" (and carries the receipt number), matching
             // what ConfirmCashIntentAsync already sends for that same wording.
-            var parentUser = await _unitOfWork.Repository<ParentProfile>().Query()
-                .Where(p => p.Id == invoice.ParentProfileId)
+            var studentUser = await _unitOfWork.Repository<StudentProfile>().Query()
+                .Where(p => p.Id == invoice.StudentProfileId)
                 .Select(p => p.User)
                 .FirstOrDefaultAsync(cancellationToken);
-            if (parentUser is not null)
+            if (studentUser is not null)
             {
                 if (request.Method == PaymentMethod.Cash)
                 {
                     await NotifyUserAsync(
-                        parentUser,
+                        studentUser,
                         NotificationType.PaymentReceived,
                         "cash-payment-confirmed-parent",
                         new Dictionary<string, string>
@@ -901,7 +901,7 @@ namespace iucs.ace.application.Services
                 else
                 {
                     await NotifyUserAsync(
-                        parentUser,
+                        studentUser,
                         NotificationType.PaymentReceived,
                         "gateway-payment-confirmed-parent",
                         new Dictionary<string, string>
@@ -951,7 +951,7 @@ namespace iucs.ace.application.Services
                 // restore a sibling's access (or vice versa) -- see FeeSuspension's own doc
                 // comment on why suspensions are scoped this way.
                 var hasOtherOverdueInvoice = await _unitOfWork.Repository<Invoice>().ExistsAsync(
-                    i => i.ParentProfileId == invoice.ParentProfileId
+                    i => i.StudentProfileId == invoice.StudentProfileId
                         && i.Id != invoice.Id
                         && i.Status == InvoiceStatus.Overdue
                         && i.ChildId == invoice.ChildId,
@@ -962,7 +962,7 @@ namespace iucs.ace.application.Services
                     // TrackedQuery() fetches every matching row already tracked, so each is
                     // mutated in place with no extra per-row round trip to re-fetch it.
                     var suspensions = await _unitOfWork.Repository<FeeSuspension>().TrackedQuery()
-                        .Where(s => s.ParentProfileId == invoice.ParentProfileId
+                        .Where(s => s.StudentProfileId == invoice.StudentProfileId
                             && s.Status == SuspensionStatus.Active
                             && s.ChildId == invoice.ChildId)
                         .ToListAsync(cancellationToken);
@@ -1121,18 +1121,18 @@ namespace iucs.ace.application.Services
         }
 
         public async Task<ParentPaymentResultDto> InitiateParentPaymentAsync(
-            Guid parentUserId,
+            Guid studentUserId,
             Guid invoiceId,
             InitiateParentPaymentRequest request,
             CancellationToken cancellationToken = default)
         {
-            var parent = await _unitOfWork.Repository<ParentProfile>()
-                .FirstOrDefaultAsync(p => p.UserId == parentUserId, cancellationToken)
+            var parent = await _unitOfWork.Repository<StudentProfile>()
+                .FirstOrDefaultAsync(p => p.UserId == studentUserId, cancellationToken)
                 ?? throw new NotFoundException("No parent profile is linked to the current account.");
 
             // Ownership: a parent can only pay their own invoice
             var invoice = await _unitOfWork.Repository<Invoice>()
-                .FirstOrDefaultAsync(i => i.Id == invoiceId && i.ParentProfileId == parent.Id, cancellationToken)
+                .FirstOrDefaultAsync(i => i.Id == invoiceId && i.StudentProfileId == parent.Id, cancellationToken)
                 ?? throw new NotFoundException(nameof(Invoice), invoiceId);
 
             if (invoice.Status is InvoiceStatus.Paid or InvoiceStatus.Cancelled)
@@ -1202,19 +1202,19 @@ namespace iucs.ace.application.Services
         }
 
         public async Task<InlineCheckoutDto> StartParentInlineCheckoutAsync(
-            Guid parentUserId,
+            Guid studentUserId,
             Guid invoiceId,
             InitiateParentPaymentRequest request,
             CancellationToken cancellationToken = default)
         {
-            var parent = await _unitOfWork.Repository<ParentProfile>().Query()
+            var parent = await _unitOfWork.Repository<StudentProfile>().Query()
                 .Include(p => p.User)
-                .FirstOrDefaultAsync(p => p.UserId == parentUserId, cancellationToken)
+                .FirstOrDefaultAsync(p => p.UserId == studentUserId, cancellationToken)
                 ?? throw new NotFoundException("No parent profile is linked to the current account.");
 
             // Ownership: a parent can only pay their own invoice
             var invoice = await _unitOfWork.Repository<Invoice>()
-                .FirstOrDefaultAsync(i => i.Id == invoiceId && i.ParentProfileId == parent.Id, cancellationToken)
+                .FirstOrDefaultAsync(i => i.Id == invoiceId && i.StudentProfileId == parent.Id, cancellationToken)
                 ?? throw new NotFoundException(nameof(Invoice), invoiceId);
 
             if (invoice.Status is InvoiceStatus.Paid or InvoiceStatus.Cancelled)
@@ -1233,7 +1233,7 @@ namespace iucs.ace.application.Services
                 new InlinePayerInfo
                 {
                     Name = $"{parent.User.FirstName} {parent.User.LastName}".Trim(),
-                    Email = parent.User.Email,
+                    Email = parent.GuardianEmail ?? (ParentLogin.IsDeliverable(parent.User.Email) ? parent.User.Email : string.Empty),
                     Contact = parent.User.Phone,
                 },
                 chargeAmount,
@@ -1262,18 +1262,18 @@ namespace iucs.ace.application.Services
         }
 
         public async Task<InvoiceDto> VerifyParentInlineCheckoutAsync(
-            Guid parentUserId,
+            Guid studentUserId,
             Guid invoiceId,
             VerifyInlineCheckoutRequest request,
             CancellationToken cancellationToken = default)
         {
-            var parent = await _unitOfWork.Repository<ParentProfile>()
-                .FirstOrDefaultAsync(p => p.UserId == parentUserId, cancellationToken)
+            var parent = await _unitOfWork.Repository<StudentProfile>()
+                .FirstOrDefaultAsync(p => p.UserId == studentUserId, cancellationToken)
                 ?? throw new NotFoundException("No parent profile is linked to the current account.");
 
             // Untracked, so the settlement below reads the current balance and not this copy.
             var invoice = await _unitOfWork.Repository<Invoice>().Query()
-                .FirstOrDefaultAsync(i => i.Id == invoiceId && i.ParentProfileId == parent.Id, cancellationToken)
+                .FirstOrDefaultAsync(i => i.Id == invoiceId && i.StudentProfileId == parent.Id, cancellationToken)
                 ?? throw new NotFoundException(nameof(Invoice), invoiceId);
 
             // The order must be one of THIS invoice's checkouts — a valid signature
@@ -1478,14 +1478,14 @@ namespace iucs.ace.application.Services
             // actually fires when a parent pays online) used to only notify Admins. A parent
             // paying by cash gets ConfirmCashIntentAsync's own confirmation email the moment
             // staff confirm it; a parent paying online got nothing from the platform at all.
-            var parentUser = await _unitOfWork.Repository<ParentProfile>().Query()
-                .Where(p => p.Id == settled.Value.Invoice.ParentProfileId)
+            var studentUser = await _unitOfWork.Repository<StudentProfile>().Query()
+                .Where(p => p.Id == settled.Value.Invoice.StudentProfileId)
                 .Select(p => p.User)
                 .FirstOrDefaultAsync(cancellationToken);
-            if (parentUser is not null)
+            if (studentUser is not null)
             {
                 await NotifyUserAsync(
-                    parentUser,
+                    studentUser,
                     NotificationType.PaymentReceived,
                     "gateway-payment-confirmed-parent",
                     new Dictionary<string, string>
@@ -1506,13 +1506,13 @@ namespace iucs.ace.application.Services
                 .OrderBy(t => t.CreatedAtUtc)
                 .ToListAsync(cancellationToken);
 
-            var parentProfileIds = intents.Select(t => t.Invoice.ParentProfileId).Distinct().ToList();
-            var parentNames = await _unitOfWork.Repository<ParentProfile>().Query()
+            var parentProfileIds = intents.Select(t => t.Invoice.StudentProfileId).Distinct().ToList();
+            var parentNames = await _unitOfWork.Repository<StudentProfile>().Query()
                 .Where(p => parentProfileIds.Contains(p.Id))
                 .Select(p => new { p.Id, Name = p.User.FirstName + " " + p.User.LastName })
                 .ToDictionaryAsync(p => p.Id, p => p.Name, cancellationToken);
 
-            return intents.Select(t => ToCashIntentDto(t, parentNames.GetValueOrDefault(t.Invoice.ParentProfileId, "—"))).ToList();
+            return intents.Select(t => ToCashIntentDto(t, parentNames.GetValueOrDefault(t.Invoice.StudentProfileId, "—"))).ToList();
         }
 
         public async Task<CashIntentDto> ConfirmCashIntentAsync(
@@ -1576,14 +1576,14 @@ namespace iucs.ace.application.Services
 
             // Close the loop with the parent: their portal invoice flips as soon as staff confirm.
             // Outside the transaction: a retried attempt must not re-send this email.
-            var parentUser = await _unitOfWork.Repository<ParentProfile>().Query()
-                .Where(p => p.Id == invoice.ParentProfileId)
+            var studentUser = await _unitOfWork.Repository<StudentProfile>().Query()
+                .Where(p => p.Id == invoice.StudentProfileId)
                 .Select(p => p.User)
                 .FirstOrDefaultAsync(cancellationToken);
-            if (parentUser is not null)
+            if (studentUser is not null)
             {
                 await NotifyUserAsync(
-                    parentUser,
+                    studentUser,
                     NotificationType.PaymentReceived,
                     "cash-payment-confirmed-parent",
                     new Dictionary<string, string>
@@ -1597,7 +1597,7 @@ namespace iucs.ace.application.Services
                 await _unitOfWork.SaveChangesAsync(cancellationToken);
             }
 
-            var parentName = parentUser is null ? "—" : $"{parentUser.FirstName} {parentUser.LastName}".Trim();
+            var parentName = studentUser is null ? "—" : $"{studentUser.FirstName} {studentUser.LastName}".Trim();
             transaction.Invoice = invoice;
             return ToCashIntentDto(transaction, parentName);
         }
@@ -1660,16 +1660,16 @@ namespace iucs.ace.application.Services
         }
 
         public async Task<InvoiceDto> ReconcileInvoicePaymentAsync(
-            Guid parentUserId,
+            Guid studentUserId,
             Guid invoiceId,
             CancellationToken cancellationToken = default)
         {
-            var parent = await _unitOfWork.Repository<ParentProfile>()
-                .FirstOrDefaultAsync(p => p.UserId == parentUserId, cancellationToken)
+            var parent = await _unitOfWork.Repository<StudentProfile>()
+                .FirstOrDefaultAsync(p => p.UserId == studentUserId, cancellationToken)
                 ?? throw new NotFoundException("No parent profile is linked to the current account.");
 
             var invoice = await WithDtoIncludes(_unitOfWork.Repository<Invoice>().Query())
-                .FirstOrDefaultAsync(i => i.Id == invoiceId && i.ParentProfileId == parent.Id, cancellationToken)
+                .FirstOrDefaultAsync(i => i.Id == invoiceId && i.StudentProfileId == parent.Id, cancellationToken)
                 ?? throw new NotFoundException(nameof(Invoice), invoiceId);
 
             // Already closed → nothing to poll; hand back the current state.
@@ -1726,7 +1726,7 @@ namespace iucs.ace.application.Services
             CancellationToken cancellationToken = default)
         {
             IQueryable<FeeSuspension> query = _unitOfWork.Repository<FeeSuspension>().Query()
-                .Include(s => s.ParentProfile).ThenInclude(p => p.User)
+                .Include(s => s.StudentProfile).ThenInclude(p => p.User)
                 .Include(s => s.Invoice);
             if (status.HasValue)
             {
@@ -1756,13 +1756,13 @@ namespace iucs.ace.application.Services
             await _unitOfWork.SaveChangesAsync(cancellationToken);
 
             var saved = await _unitOfWork.Repository<FeeSuspension>().Query()
-                .Include(s => s.ParentProfile).ThenInclude(p => p.User)
+                .Include(s => s.StudentProfile).ThenInclude(p => p.User)
                 .Include(s => s.Invoice)
                 .FirstAsync(s => s.Id == id, cancellationToken);
 
             // Caught live: nothing told the parent their access was restored either.
             await NotifyUserAsync(
-                saved.ParentProfile.User,
+                saved.StudentProfile.User,
                 NotificationType.FeeSuspension,
                 "fee-suspension-lifted-parent",
                 new Dictionary<string, string>(),
@@ -2045,8 +2045,8 @@ namespace iucs.ace.application.Services
             // Caught live: the parent learned nothing either way -- not that their refund was
             // rejected, and not that an approved one had actually been paid out.
             var refundParentUser = saved.PaymentTransaction.Invoice is { } refundInvoice
-                ? await _unitOfWork.Repository<ParentProfile>().Query()
-                    .Where(p => p.Id == refundInvoice.ParentProfileId)
+                ? await _unitOfWork.Repository<StudentProfile>().Query()
+                    .Where(p => p.Id == refundInvoice.StudentProfileId)
                     .Select(p => p.User)
                     .FirstOrDefaultAsync(cancellationToken)
                 : null;
@@ -2115,8 +2115,8 @@ namespace iucs.ace.application.Services
             return new FeeSuspensionDto
             {
                 Id = suspension.Id,
-                ParentProfileId = suspension.ParentProfileId,
-                ParentName = $"{suspension.ParentProfile.User.FirstName} {suspension.ParentProfile.User.LastName}".Trim(),
+                StudentProfileId = suspension.StudentProfileId,
+                ParentName = $"{suspension.StudentProfile.User.FirstName} {suspension.StudentProfile.User.LastName}".Trim(),
                 InvoiceId = suspension.InvoiceId,
                 InvoiceNumber = suspension.Invoice?.InvoiceNumber,
                 Reason = suspension.Reason,
@@ -2242,7 +2242,7 @@ namespace iucs.ace.application.Services
             var plan = await _unitOfWork.Repository<PackagePlan>().GetByIdAsync(request.PackagePlanId, cancellationToken)
                 ?? throw new NotFoundException(nameof(PackagePlan), request.PackagePlanId);
             var childBelongs = await _unitOfWork.Repository<Child>().ExistsAsync(
-                c => c.Id == request.ChildId && c.ParentProfileId == request.ParentProfileId, cancellationToken);
+                c => c.Id == request.ChildId && c.StudentProfileId == request.StudentProfileId, cancellationToken);
             if (!childBelongs)
             {
                 throw new DomainValidationException("The child does not belong to the given parent profile.");
@@ -2262,7 +2262,7 @@ namespace iucs.ace.application.Services
 
             var subscription = new Subscription
             {
-                ParentProfileId = request.ParentProfileId,
+                StudentProfileId = request.StudentProfileId,
                 ChildId = request.ChildId,
                 PackagePlanId = request.PackagePlanId,
                 StartDate = request.StartDate,
@@ -2300,7 +2300,7 @@ namespace iucs.ace.application.Services
                 await CreateInvoiceAsync(
                     new CreateInvoiceRequest
                     {
-                        ParentProfileId = request.ParentProfileId,
+                        StudentProfileId = request.StudentProfileId,
                         ChildId = request.ChildId,
                         SubscriptionId = subscription.Id,
                         CourseId = plan.CourseId,
@@ -2378,7 +2378,7 @@ namespace iucs.ace.application.Services
             await CreateInvoiceAsync(
                 new CreateInvoiceRequest
                 {
-                    ParentProfileId = subscription.ParentProfileId,
+                    StudentProfileId = subscription.StudentProfileId,
                     ChildId = subscription.ChildId,
                     SubscriptionId = subscription.Id,
                     CourseId = plan.CourseId,
@@ -2536,7 +2536,7 @@ namespace iucs.ace.application.Services
             return new SubscriptionDto
             {
                 Id = subscription.Id,
-                ParentProfileId = subscription.ParentProfileId,
+                StudentProfileId = subscription.StudentProfileId,
                 ChildId = subscription.ChildId,
                 ChildName = $"{subscription.Child.FirstName} {subscription.Child.LastName}".Trim(),
                 PackagePlanId = subscription.PackagePlanId,

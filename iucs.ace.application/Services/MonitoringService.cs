@@ -379,13 +379,13 @@ namespace iucs.ace.application.Services
             // Same resolution AcademicOpsService.CaptureJoinAttendanceAsync uses: a parent's
             // login maps to every actively-enrolled child of theirs in the session's batch.
             var activeChildrenByBatchAndParent = batchIds.Count == 0
-                ? new Dictionary<(Guid BatchId, Guid ParentUserId), List<Guid>>()
+                ? new Dictionary<(Guid BatchId, Guid StudentUserId), List<Guid>>()
                 : (await _unitOfWork.Repository<BatchEnrollment>().Query()
                     .Where(e => batchIds.Contains(e.BatchId) && e.Status == EnrollmentStatus.Active)
-                    .Join(_unitOfWork.Repository<Child>().Query(), e => e.ChildId, c => c.Id, (e, c) => new { e.BatchId, c.Id, c.ParentProfileId })
-                    .Join(_unitOfWork.Repository<ParentProfile>().Query(), x => x.ParentProfileId, p => p.Id, (x, p) => new { x.BatchId, x.Id, ParentUserId = p.UserId })
+                    .Join(_unitOfWork.Repository<Child>().Query(), e => e.ChildId, c => c.Id, (e, c) => new { e.BatchId, c.Id, c.StudentProfileId })
+                    .Join(_unitOfWork.Repository<StudentProfile>().Query(), x => x.StudentProfileId, p => p.Id, (x, p) => new { x.BatchId, x.Id, StudentUserId = p.UserId })
                     .ToListAsync(cancellationToken))
-                    .GroupBy(x => (x.BatchId, x.ParentUserId))
+                    .GroupBy(x => (x.BatchId, x.StudentUserId))
                     .ToDictionary(g => g.Key, g => g.Select(x => x.Id).ToList());
 
             return connections

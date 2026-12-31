@@ -651,12 +651,14 @@ namespace iucs.ace.application.Services
 
             var result = await GetAsync(booking.Id, cancellationToken);
 
-            if (parentNeedingManualDelivery is { } parentUserId)
+            if (parentNeedingManualDelivery is { } studentUserId)
             {
-                var pin = await _userService.RevealPinAsync(parentUserId, cancellationToken);
+                var pin = await _userService.RevealPinAsync(studentUserId, cancellationToken);
                 var loginUrl = (_configuration["Frontend:BaseUrl"] ?? "http://localhost:5173").TrimEnd('/') + "/login";
-                var loginId = ParentLogin.IsPlaceholderEmail(booking.ParentEmail)
-                    ? booking.ParentPhone ?? string.Empty : booking.ParentEmail;
+                // Phone login is retired: even for a no-email family, the exact key (their
+                // User.Email -- a synthetic one if they gave no real address) is what they must
+                // type, so it's what's shown and sent here, never the phone number.
+                var loginId = StudentLogin.DisplayId(booking.ParentEmail);
                 result.IssuedLogin = new IssuedParentLoginDto
                 {
                     LoginId = loginId,
@@ -680,7 +682,7 @@ namespace iucs.ace.application.Services
         /// <summary>
         /// The account-creation half of ReadyForEnrollment (see the enum value's own doc
         /// comment). Reuses UserService.CreateAsync wholesale -- temp PIN generation/hashing,
-        /// the ParentProfile row, and the same "welcome-credentials" email an admin manually
+        /// the StudentProfile row, and the same "welcome-credentials" email an admin manually
         /// adding a parent through Users already sends -- rather than duplicating any of that
         /// here. A no-op when an account for this email already exists (a sibling's earlier
         /// demo, or a repeat lead): reuses it silently, no duplicate account and no re-sent
@@ -706,7 +708,7 @@ namespace iucs.ace.application.Services
                     FirstName = nameParts[0],
                     LastName = nameParts.Length > 1 ? nameParts[1] : string.Empty,
                     Phone = booking.ParentPhone,
-                    Role = UserRole.Parent,
+                    Role = UserRole.Student,
                     // The generic "your account is ready" email is replaced by the parent welcome
                     // email below (portal link, email, PIN and the child-details next step) -- the
                     // same one the payment-link Enroll sends -- so every route into enrollment

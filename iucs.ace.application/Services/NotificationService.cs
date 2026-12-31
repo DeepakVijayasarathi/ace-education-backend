@@ -2,6 +2,7 @@ using iucs.ace.application.Common;
 using iucs.ace.application.Common.Interfaces;
 using iucs.ace.application.Dto.Communication;
 using iucs.ace.domain.Entities.Communication;
+using iucs.ace.domain.Entities.Users;
 using iucs.ace.domain.Enums;
 using iucs.ace.domain.Repository;
 using Microsoft.EntityFrameworkCore;
@@ -63,6 +64,20 @@ namespace iucs.ace.application.Services
             Guid? bulkEmailRecipientId,
             CancellationToken cancellationToken)
         {
+            // A student signs in with a generated ID, not a real address: their mail goes to the guardian.
+            // Resolved here, once, because every caller passes the account's own User.Email.
+            if (ParentLogin.IsPlaceholderEmail(recipientEmail))
+            {
+                var guardianEmail = await _unitOfWork.Repository<StudentProfile>().Query()
+                    .Where(p => p.UserId == recipientUserId)
+                    .Select(p => p.GuardianEmail)
+                    .FirstOrDefaultAsync(cancellationToken);
+                if (ParentLogin.IsDeliverable(guardianEmail))
+                {
+                    recipientEmail = guardianEmail!;
+                }
+            }
+
             var notification = new Notification
             {
                 RecipientUserId = recipientUserId,

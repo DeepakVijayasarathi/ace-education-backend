@@ -24,21 +24,21 @@ namespace iucs.ace.api.Controllers
         }
 
         [HttpGet("mine")]
-        [Authorize(Roles = nameof(UserRole.Parent))]
+        [Authorize(Roles = nameof(UserRole.Student))]
         public async Task<ActionResult<IReadOnlyList<SupportTicketSummaryDto>>> ListMine(CancellationToken cancellationToken)
         {
             return Ok(await _tickets.ListForParentAsync(UserId(), cancellationToken));
         }
 
         [HttpGet("mine/{id:guid}")]
-        [Authorize(Roles = nameof(UserRole.Parent))]
+        [Authorize(Roles = nameof(UserRole.Student))]
         public async Task<ActionResult<SupportTicketDetailDto>> GetMine(Guid id, CancellationToken cancellationToken)
         {
             return Ok(await _tickets.GetForParentAsync(UserId(), id, cancellationToken));
         }
 
         [HttpPost("mine")]
-        [Authorize(Roles = nameof(UserRole.Parent))]
+        [Authorize(Roles = nameof(UserRole.Student))]
         public async Task<ActionResult<SupportTicketDetailDto>> Create(
             CreateSupportTicketRequest request, CancellationToken cancellationToken)
         {
@@ -47,7 +47,7 @@ namespace iucs.ace.api.Controllers
         }
 
         [HttpPost("mine/{id:guid}/messages")]
-        [Authorize(Roles = nameof(UserRole.Parent))]
+        [Authorize(Roles = nameof(UserRole.Student))]
         public async Task<ActionResult<SupportTicketDetailDto>> ReplyMine(
             Guid id, ReplySupportTicketRequest request, CancellationToken cancellationToken)
         {

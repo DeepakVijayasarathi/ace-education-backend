@@ -5,6 +5,7 @@ using iucs.ace.application.Common.Interfaces;
 using iucs.ace.application.Dto.Billing;
 using iucs.ace.application.Dto.Common;
 using iucs.ace.application.Dto.Enrollment;
+using iucs.ace.application.Dto.Users;
 using iucs.ace.domain.Entities.Academics;
 using iucs.ace.domain.Entities.Admission;
 using iucs.ace.domain.Entities.Billing;
@@ -21,20 +22,20 @@ namespace iucs.ace.application.Services
         private readonly IAuditLogService _auditLog;
         private readonly IBillingService _billingService;
         private readonly IBatchService _batchService;
-        private readonly IBulkFileReader _bulkFileReader;
+        private readonly IUserService _userService;
 
         public EnrollmentService(
             IUnitOfWork unitOfWork,
             IAuditLogService auditLog,
             IBillingService billingService,
             IBatchService batchService,
-            IBulkFileReader bulkFileReader)
+            IUserService userService)
         {
             _unitOfWork = unitOfWork;
             _auditLog = auditLog;
             _billingService = billingService;
             _batchService = batchService;
-            _bulkFileReader = bulkFileReader;
+            _userService = userService;
         }
 
         /// <summary>
@@ -48,84 +49,53 @@ namespace iucs.ace.application.Services
         /// </summary>
         private static readonly string[] RequiredFormFields = ["childName", "dob", "grade", "courseInterest"];
 
+        /// <summary>
+        /// Public, unauthenticated submission: there is no Student account yet, so a prospective
+        /// family is identified only by the guardian contact they give here. Approval is what
+        /// creates the account (<see cref="ReviewAsync"/>).
+        /// </summary>
         public async Task<EnrollmentFormDto> SubmitAsync(
-            Guid parentUserId,
             SubmitEnrollmentFormRequest request,
             CancellationToken cancellationToken = default)
         {
             ValidateRequiredFields(request.FormDataJson);
-
-            var parent = await GetParentAsync(parentUserId, cancellationToken);
+            if (string.IsNullOrWhiteSpace(request.GuardianEmail) && string.IsNullOrWhiteSpace(request.GuardianPhone))
+            {
+                throw new DomainValidationException("Give an email or a mobile number so we can reach you.");
+            }
 
             if (request.FormId is { } formId)
             {
-                return await ResubmitAsync(parent.Id, formId, request, cancellationToken);
+                return await ResubmitAsync(formId, request, cancellationToken);
             }
 
-            // Details for a child who already exists (created by the admission counselor at
-            // enrollment): the family used to send the preferred schedule etc. over WhatsApp.
-            // One open form per child -- resubmitting edits it in place until staff approve it.
-            if (request.ChildId is { } existingChildId)
+            var form = new EnrollmentForm
             {
-                var ownsChild = await _unitOfWork.Repository<Child>()
-                    .ExistsAsync(c => c.Id == existingChildId && c.ParentProfileId == parent.Id, cancellationToken);
-                if (!ownsChild)
-                {
-                    throw new NotFoundException(nameof(Child), existingChildId);
-                }
+                GuardianName = request.GuardianName.Trim(),
+                GuardianEmail = string.IsNullOrWhiteSpace(request.GuardianEmail) ? null : request.GuardianEmail.Trim().ToLowerInvariant(),
+                GuardianPhone = string.IsNullOrWhiteSpace(request.GuardianPhone) ? null : request.GuardianPhone.Trim(),
+                FormDataJson = request.FormDataJson,
+                Status = EnrollmentFormStatus.Submitted,
+                SubmittedAtUtc = DateTime.UtcNow,
+            };
 
-                var childForm = await _unitOfWork.Repository<EnrollmentForm>().FirstOrDefaultAsync(
-                    f => f.ParentProfileId == parent.Id && f.ChildId == existingChildId && f.Status != EnrollmentFormStatus.Approved,
-                    cancellationToken);
-                if (childForm is null)
-                {
-                    childForm = new EnrollmentForm { ParentProfileId = parent.Id, ChildId = existingChildId };
-                    await _unitOfWork.Repository<EnrollmentForm>().AddAsync(childForm, cancellationToken);
-                }
-
-                childForm.FormDataJson = request.FormDataJson;
-                childForm.Status = EnrollmentFormStatus.Submitted;
-                childForm.SubmittedAtUtc = DateTime.UtcNow;
-
-                await _auditLog.StageAsync(AuditAction.Create, nameof(EnrollmentForm), childForm.Id.ToString(), cancellationToken: cancellationToken);
-                await _unitOfWork.SaveChangesAsync(cancellationToken);
-                return await GetAsync(childForm.Id, cancellationToken);
-            }
-
-            // A rejected form is resubmitted in place; otherwise every submission is a new child enrollment
-            var form = await _unitOfWork.Repository<EnrollmentForm>().FirstOrDefaultAsync(
-                f => f.ParentProfileId == parent.Id && f.ChildId == null && f.Status == EnrollmentFormStatus.Rejected,
-                cancellationToken);
-
-            if (form is null)
+            // Best-effort traceability: if this family booked a demo before submitting this
+            // form, link the two so approving this form can auto-mark that lead Enrolled
+            // instead of leaving conversion tracking as a disconnected, manually-set label.
+            if (form.GuardianEmail is not null)
             {
-                form = new EnrollmentForm { ParentProfileId = parent.Id };
-
-                // Best-effort traceability: if this parent booked a demo before an account
-                // existed for them, link the two so approving this form can auto-mark that
-                // lead Enrolled instead of leaving conversion tracking as a disconnected,
-                // manually-set label with nothing behind it.
-                var user = await _unitOfWork.Repository<User>().GetByIdAsync(parentUserId, cancellationToken);
-                if (user is not null)
-                {
-                    // A correlated NOT EXISTS instead of pulling every ever-linked booking id
-                    // into memory first — that list only grows, system-wide, across all-time
-                    // enrollments, on every single submission.
-                    var enrollmentForms = _unitOfWork.Repository<EnrollmentForm>().Query();
-                    var matchedBooking = await _unitOfWork.Repository<DemoBooking>().Query()
-                        .Where(b => b.ParentEmail == user.Email
-                            && !enrollmentForms.Any(f => f.DemoBookingId == b.Id))
-                        .OrderByDescending(b => b.CreatedAtUtc)
-                        .FirstOrDefaultAsync(cancellationToken);
-                    form.DemoBookingId = matchedBooking?.Id;
-                }
-
-                await _unitOfWork.Repository<EnrollmentForm>().AddAsync(form, cancellationToken);
+                // A correlated NOT EXISTS instead of pulling every ever-linked booking id into
+                // memory first — that list only grows, system-wide, on every single submission.
+                var enrollmentForms = _unitOfWork.Repository<EnrollmentForm>().Query();
+                var matchedBooking = await _unitOfWork.Repository<DemoBooking>().Query()
+                    .Where(b => b.ParentEmail == form.GuardianEmail
+                        && !enrollmentForms.Any(f => f.DemoBookingId == b.Id))
+                    .OrderByDescending(b => b.CreatedAtUtc)
+                    .FirstOrDefaultAsync(cancellationToken);
+                form.DemoBookingId = matchedBooking?.Id;
             }
 
-            form.FormDataJson = request.FormDataJson;
-            form.Status = EnrollmentFormStatus.Submitted;
-            form.SubmittedAtUtc = DateTime.UtcNow;
+            await _unitOfWork.Repository<EnrollmentForm>().AddAsync(form, cancellationToken);
 
             await _auditLog.StageAsync(AuditAction.Create, nameof(EnrollmentForm), form.Id.ToString(), cancellationToken: cancellationToken);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
@@ -133,44 +103,34 @@ namespace iucs.ace.application.Services
             return await GetAsync(form.Id, cancellationToken);
         }
 
-        /// <summary>Corrects exactly the form the parent opened, so a second rejected one is never overwritten.</summary>
+        /// <summary>
+        /// Corrects a rejected submission. There is no login to check ownership against
+        /// pre-approval — knowing the form's id (handed back by the original Submit) is itself
+        /// the proof, the same shape as a password-reset link.
+        /// </summary>
         private async Task<EnrollmentFormDto> ResubmitAsync(
-            Guid parentProfileId,
             Guid formId,
             SubmitEnrollmentFormRequest request,
             CancellationToken cancellationToken)
         {
             var form = await _unitOfWork.Repository<EnrollmentForm>()
-                .FirstOrDefaultAsync(f => f.Id == formId && f.ParentProfileId == parentProfileId, cancellationToken)
+                .FirstOrDefaultAsync(f => f.Id == formId, cancellationToken)
                 ?? throw new NotFoundException(nameof(EnrollmentForm), formId);
             if (form.Status != EnrollmentFormStatus.Rejected)
             {
                 throw new ConflictException("This form is no longer waiting for corrections. It may already have been resubmitted or approved.");
             }
-            if (request.ChildId is { } childId && childId != form.ChildId)
-            {
-                throw new DomainValidationException("This form belongs to a different child.");
-            }
 
             form.FormDataJson = request.FormDataJson;
+            form.GuardianName = request.GuardianName.Trim();
+            form.GuardianEmail = string.IsNullOrWhiteSpace(request.GuardianEmail) ? null : request.GuardianEmail.Trim().ToLowerInvariant();
+            form.GuardianPhone = string.IsNullOrWhiteSpace(request.GuardianPhone) ? null : request.GuardianPhone.Trim();
             form.Status = EnrollmentFormStatus.Submitted;
             form.SubmittedAtUtc = DateTime.UtcNow;
 
             await _auditLog.StageAsync(AuditAction.Update, nameof(EnrollmentForm), form.Id.ToString(), cancellationToken: cancellationToken);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
             return await GetAsync(form.Id, cancellationToken);
-        }
-
-        public async Task<IReadOnlyList<EnrollmentFormDto>> ListForParentUserAsync(
-            Guid parentUserId,
-            CancellationToken cancellationToken = default)
-        {
-            var parent = await GetParentAsync(parentUserId, cancellationToken);
-            var forms = await BaseQuery()
-                .Where(f => f.ParentProfileId == parent.Id)
-                .OrderByDescending(f => f.CreatedAtUtc)
-                .ToListAsync(cancellationToken);
-            return forms.Select(ToDto).ToList();
         }
 
         public async Task<IReadOnlyList<EnrollmentFormDto>> ListAsync(
@@ -196,7 +156,7 @@ namespace iucs.ace.application.Services
 
         public async Task<EnrollmentFormDto> UpdateFormDataAsync(
             Guid id,
-            SubmitEnrollmentFormRequest request,
+            UpdateEnrollmentFormRequest request,
             CancellationToken cancellationToken = default)
         {
             ValidateRequiredFields(request.FormDataJson);
@@ -212,6 +172,10 @@ namespace iucs.ace.application.Services
             }
 
             form.FormDataJson = request.FormDataJson;
+            // The login is sent to these contacts on approval, so a correction has to reach them too.
+            if (!string.IsNullOrWhiteSpace(request.GuardianName)) form.GuardianName = request.GuardianName.Trim();
+            if (!string.IsNullOrWhiteSpace(request.GuardianEmail)) form.GuardianEmail = request.GuardianEmail.Trim().ToLowerInvariant();
+            if (!string.IsNullOrWhiteSpace(request.GuardianPhone)) form.GuardianPhone = request.GuardianPhone.Trim();
             _unitOfWork.Repository<EnrollmentForm>().Update(form);
 
             await _auditLog.StageAsync(AuditAction.Update, nameof(EnrollmentForm), form.Id.ToString(), cancellationToken: cancellationToken);
@@ -236,19 +200,47 @@ namespace iucs.ace.application.Services
             }
 
             Child? child = null;
+            Guid? newStudentUserId = null;
+            string? newLoginId = null;
+            bool? credentialsSent = null;
+            string? credentialsError = null;
             if (request.Approve)
             {
-                // Load the profile tracked so the unlock flag saves; also needed for the
-                // billing pre-checks (parents can be pinned to a specific payment account).
-                var parentProfile = await _unitOfWork.Repository<ParentProfile>()
-                    .GetByIdAsync(form.ParentProfileId, cancellationToken);
+                if (request.ChildDateOfBirth > DateOnly.FromDateTime(DateTime.UtcNow))
+                {
+                    throw new DomainValidationException("Child's date of birth cannot be in the future.");
+                }
+
+                // Not [Required] on the DTO — that would also reject Approve=false requests,
+                // which never touch this field. DateOfBirth stays optional on Child itself
+                // (age display already handles null), but a genuinely missing value at
+                // approval is worth catching explicitly rather than silently creating a
+                // Child nobody can show an age for.
+                if (form.StudentProfileId is null && request.ChildDateOfBirth is null)
+                {
+                    throw new DomainValidationException("Child's date of birth is required to approve this enrollment.");
+                }
+
+                // Nothing logged this family in before now — approval is what creates the
+                // student's own login, not a step a pre-existing parent account unlocks. A bad
+                // billing/batch pick must still fail before anything is mutated, including
+                // before that account is created, so these checks run against the pre-existing
+                // profile (null for a brand new one) and the account itself comes last.
+                StudentProfile? studentProfile = form.StudentProfileId is { } existingProfileId
+                    ? await _unitOfWork.Repository<StudentProfile>().GetByIdAsync(existingProfileId, cancellationToken)
+                    : null;
+
+                if (form.StudentProfileId is null && string.IsNullOrWhiteSpace(form.GuardianName))
+                {
+                    throw new DomainValidationException("This form has no guardian name on file.");
+                }
 
                 // Billing plan chosen at approval: validate everything the subscription's
                 // first invoice will need BEFORE mutating anything, so a bad pick fails the
                 // review cleanly instead of leaving an approved form with broken billing.
                 if (request.PackagePlanId.HasValue)
                 {
-                    await ValidatePlanForBillingAsync(request.PackagePlanId.Value, parentProfile, cancellationToken);
+                    await ValidatePlanForBillingAsync(request.PackagePlanId.Value, studentProfile, cancellationToken);
                 }
 
                 // Same fail-fast intent as the plan check above: a bad/full/inactive batch
@@ -259,70 +251,62 @@ namespace iucs.ace.application.Services
                     await ValidateBatchForAssignmentAsync(request.BatchId.Value, cancellationToken);
                 }
 
-                if (request.ChildDateOfBirth > DateOnly.FromDateTime(DateTime.UtcNow))
+                if (form.StudentProfileId is null)
                 {
-                    throw new DomainValidationException("Child's date of birth cannot be in the future.");
-                }
-
-                if (form.ChildId is { } existingChildId)
-                {
-                    // Details for a child who already exists (see SubmitAsync): nothing to create,
-                    // just fill in a missing date of birth if the reviewer gave one.
-                    child = await _unitOfWork.Repository<Child>().GetByIdAsync(existingChildId, cancellationToken)
-                        ?? throw new NotFoundException(nameof(Child), existingChildId);
-                    if (child.DateOfBirth is null && request.ChildDateOfBirth is not null)
-                    {
-                        child.DateOfBirth = request.ChildDateOfBirth;
-                        _unitOfWork.Repository<Child>().Update(child);
-                    }
-                }
-                else
-                {
-                    // Not [Required] on the DTO — that would also reject Approve=false requests,
-                    // which never touch this field. DateOfBirth stays optional on Child itself
-                    // (age display already handles null), but a genuinely missing value at
-                    // approval is worth catching explicitly rather than silently creating a
-                    // Child nobody can show an age for.
-                    if (request.ChildDateOfBirth is null)
-                    {
-                        throw new DomainValidationException("Child's date of birth is required to approve this enrollment.");
-                    }
-
-                    var (firstName, lastName) = ResolveChildName(form, request);
-
-                    // Reported live: one family ended up with the same child three times -- the
-                    // parent submitted the form more than once and approving each created another
-                    // Child. A child of this parent with the same name is the same child: link the
-                    // form to it instead of creating a duplicate.
-                    var first = firstName.Trim().ToLower();
-                    var last = (lastName ?? string.Empty).Trim().ToLower();
-                    var sameNamed = await _unitOfWork.Repository<Child>().TrackedQuery()
-                        .Where(c => c.ParentProfileId == form.ParentProfileId && c.FirstName.ToLower() == first)
-                        .ToListAsync(cancellationToken);
-                    child = sameNamed.FirstOrDefault(c => (c.LastName ?? string.Empty).Trim().ToLower() == last);
-                    if (child is null)
-                    {
-                        child = new Child
+                    var (newFirstName, newLastName) = ResolveChildName(form, request);
+                    var createdUser = await _userService.CreateAsync(
+                        new CreateUserRequest
                         {
-                            ParentProfileId = form.ParentProfileId,
-                            FirstName = firstName,
-                            LastName = lastName,
-                            DateOfBirth = request.ChildDateOfBirth,
-                        };
-                        await _unitOfWork.Repository<Child>().AddAsync(child, cancellationToken);
-                    }
-                    else if (child.DateOfBirth is null)
-                    {
-                        child.DateOfBirth = request.ChildDateOfBirth;
-                    }
-                    form.Child = child;
+                            Email = StudentLogin.GenerateLoginKey(),
+                            FirstName = newFirstName,
+                            LastName = newLastName,
+                            Phone = form.GuardianPhone,
+                            Role = UserRole.Student,
+                            SuppressWelcomeEmail = true,
+                        },
+                        cancellationToken);
+                    newStudentUserId = createdUser.Id;
+                    newLoginId = StudentLogin.DisplayId(createdUser.Email);
+
+                    studentProfile = await _unitOfWork.Repository<StudentProfile>()
+                        .FirstOrDefaultAsync(p => p.UserId == createdUser.Id, cancellationToken)
+                        ?? throw new DomainValidationException("The new student account has no profile.");
+                    studentProfile.GuardianName = form.GuardianName;
+                    studentProfile.GuardianEmail = form.GuardianEmail;
+                    studentProfile.GuardianPhone = form.GuardianPhone;
+                    _unitOfWork.Repository<StudentProfile>().Update(studentProfile);
+
+                    form.StudentProfileId = studentProfile.Id;
                 }
+
+                // One Child per StudentProfile (unique index): reuse it if this form's account
+                // already has one (a resubmitted/rejected form being approved a second time)
+                // rather than risk a duplicate-key failure trying to add another.
+                child = await _unitOfWork.Repository<Child>().TrackedQuery()
+                    .FirstOrDefaultAsync(c => c.StudentProfileId == form.StudentProfileId, cancellationToken);
+                if (child is null)
+                {
+                    var (firstName, lastName) = ResolveChildName(form, request);
+                    child = new Child
+                    {
+                        StudentProfileId = form.StudentProfileId!.Value,
+                        FirstName = firstName,
+                        LastName = lastName,
+                        DateOfBirth = request.ChildDateOfBirth,
+                    };
+                    await _unitOfWork.Repository<Child>().AddAsync(child, cancellationToken);
+                }
+                else if (child.DateOfBirth is null)
+                {
+                    child.DateOfBirth = request.ChildDateOfBirth;
+                }
+                form.Child = child;
                 form.Status = EnrollmentFormStatus.Approved;
 
-                if (parentProfile is not null)
+                if (studentProfile is not null)
                 {
-                    parentProfile.EnrollmentFormCompleted = true;
-                    _unitOfWork.Repository<ParentProfile>().Update(parentProfile);
+                    studentProfile.EnrollmentFormCompleted = true;
+                    _unitOfWork.Repository<StudentProfile>().Update(studentProfile);
                 }
 
                 // Close the admissions loop: this form's linked demo booking (if any)
@@ -346,7 +330,7 @@ namespace iucs.ace.application.Services
                         var paidInvoice = await _unitOfWork.Repository<Invoice>()
                             .GetByIdAsync(paidInvoiceId, cancellationToken);
                         if (paidInvoice is not null && paidInvoice.ChildId is null
-                            && paidInvoice.ParentProfileId == form.ParentProfileId)
+                            && paidInvoice.StudentProfileId == form.StudentProfileId)
                         {
                             paidInvoice.ChildId = child.Id;
                             _unitOfWork.Repository<Invoice>().Update(paidInvoice);
@@ -365,6 +349,26 @@ namespace iucs.ace.application.Services
             await _auditLog.StageAsync(AuditAction.Update, nameof(EnrollmentForm), form.Id.ToString(), cancellationToken: cancellationToken);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
 
+            // Best effort, after the account is already committed: a failed send (channel
+            // disabled, etc.) must not make this call look like the approval itself failed.
+            // Admission can always send it again later from Users > Resend credentials.
+            if (newStudentUserId.HasValue && request.CredentialChannel.HasValue)
+            {
+                try
+                {
+                    await _userService.ResendCredentialsAsync(
+                        newStudentUserId.Value, request.CredentialChannel.Value, currentUserId: null, cancellationToken);
+                    credentialsSent = true;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    credentialsSent = false;
+                    credentialsError = ex is AppException ? ex.Message : "The message could not be sent.";
+                    System.Diagnostics.Trace.TraceError(
+                        $"Could not send onboarding credentials for new student {newStudentUserId}: {ex.Message}");
+                }
+            }
+
             if (request.Approve && child is not null)
             {
                 await AssignAdmissionNumberAsync(child.Id, cancellationToken);
@@ -378,7 +382,7 @@ namespace iucs.ace.application.Services
                 await _billingService.CreateSubscriptionAsync(
                     new CreateSubscriptionRequest
                     {
-                        ParentProfileId = form.ParentProfileId,
+                        StudentProfileId = form.StudentProfileId!.Value,
                         ChildId = child.Id,
                         PackagePlanId = request.PackagePlanId.Value,
                         PriceOverride = request.PackagePlanPriceOverride,
@@ -397,7 +401,11 @@ namespace iucs.ace.application.Services
                 await _batchService.AssignStudentAsync(request.BatchId.Value, child.Id, cancellationToken);
             }
 
-            return await GetAsync(form.Id, cancellationToken);
+            var result = await GetAsync(form.Id, cancellationToken);
+            result.StudentLoginId = newLoginId;
+            result.CredentialsSent = credentialsSent;
+            result.CredentialsError = credentialsError;
+            return result;
         }
 
         /// <summary>
@@ -424,7 +432,7 @@ namespace iucs.ace.application.Services
         /// </summary>
         private async Task ValidatePlanForBillingAsync(
             Guid packagePlanId,
-            ParentProfile? parentProfile,
+            StudentProfile? studentProfile,
             CancellationToken cancellationToken)
         {
             var plan = await _unitOfWork.Repository<PackagePlan>().Query()
@@ -438,7 +446,7 @@ namespace iucs.ace.application.Services
                     $"Package plan '{plan.Name}' is inactive — pick an active plan or approve without billing.");
             }
 
-            var pinnedAccountActive = parentProfile?.PaymentAccountId is { } pinned
+            var pinnedAccountActive = studentProfile?.PaymentAccountId is { } pinned
                 && await _unitOfWork.Repository<PaymentAccount>().ExistsAsync(
                     a => a.Id == pinned && a.IsActive, cancellationToken);
             if (pinnedAccountActive)
@@ -486,19 +494,21 @@ namespace iucs.ace.application.Services
         }
 
         public async Task<IReadOnlyList<ChildDto>> ListChildrenForParentUserAsync(
-            Guid parentUserId,
+            Guid studentUserId,
             CancellationToken cancellationToken = default)
         {
-            var parent = await GetParentAsync(parentUserId, cancellationToken);
+            var parent = await _unitOfWork.Repository<StudentProfile>()
+                .FirstOrDefaultAsync(p => p.UserId == studentUserId, cancellationToken)
+                ?? throw new NotFoundException("No student profile is linked to the current account.");
             var children = await _unitOfWork.Repository<Child>().Query()
-                .Where(c => c.ParentProfileId == parent.Id)
+                .Where(c => c.StudentProfileId == parent.Id)
                 .OrderBy(c => c.FirstName)
                 .ToListAsync(cancellationToken);
 
             return children.Select(c => new ChildDto
             {
                 Id = c.Id,
-                ParentProfileId = c.ParentProfileId,
+                StudentProfileId = c.StudentProfileId,
                 FirstName = c.FirstName,
                 LastName = c.LastName,
                 DateOfBirth = c.DateOfBirth,
@@ -510,7 +520,7 @@ namespace iucs.ace.application.Services
         public async Task<IReadOnlyList<StudentDto>> ListAllStudentsAsync(CancellationToken cancellationToken = default)
         {
             var children = await _unitOfWork.Repository<Child>().Query()
-                .Include(c => c.ParentProfile).ThenInclude(p => p.User)
+                .Include(c => c.StudentProfile).ThenInclude(p => p.User)
                 .OrderBy(c => c.FirstName).ThenBy(c => c.LastName)
                 .ToListAsync(cancellationToken);
 
@@ -551,13 +561,16 @@ namespace iucs.ace.application.Services
             return children.Select(c => new StudentDto
             {
                 Id = c.Id,
-                ParentProfileId = c.ParentProfileId,
-                ParentUserId = c.ParentProfile?.UserId ?? Guid.Empty,
+                StudentProfileId = c.StudentProfileId,
+                StudentUserId = c.StudentProfile?.UserId ?? Guid.Empty,
+                LoginId = c.StudentProfile?.User is { } account ? StudentLogin.DisplayId(account.Email) : string.Empty,
                 FullName = $"{c.FirstName} {c.LastName}".Trim(),
                 Age = c.DateOfBirth is { } dob ? Math.Max(0, (today.DayNumber - dob.DayNumber) / 365) : null,
                 AcademicLevel = c.AcademicLevel,
-                ParentName = c.ParentProfile?.User is { } u ? $"{u.FirstName} {u.LastName}".Trim() : "—",
+                GuardianName = string.IsNullOrWhiteSpace(c.StudentProfile?.GuardianName) ? "—" : c.StudentProfile!.GuardianName!,
                 CourseName = courseByChild.TryGetValue(c.Id, out var name) ? name : null,
+                Status = c.StudentProfile?.User?.Status ?? UserStatus.Active,
+                PinViewable = c.StudentProfile?.User?.PinEncrypted != null,
                 RmNotes = c.RmNotes,
                 IsActive = c.IsActive,
                 PaidInvoiceTotal = paidTotalByChild.GetValueOrDefault(c.Id),
@@ -630,92 +643,13 @@ namespace iucs.ace.application.Services
             await _unitOfWork.SaveChangesAsync(cancellationToken);
         }
 
-        public async Task<BulkImportResult> BulkImportStudentsAsync(
-            Stream file, string fileName, CancellationToken cancellationToken = default)
-        {
-            var rows = _bulkFileReader.ReadRows(file, fileName);
-            var result = new BulkImportResult { TotalRows = rows.Count };
-
-            for (var i = 0; i < rows.Count; i++)
-            {
-                var rowNumber = i + 2;
-                try
-                {
-                    var row = rows[i];
-                    var parentEmail = row.GetOrNull("ParentEmail")
-                        ?? throw new DomainValidationException("ParentEmail is required.");
-                    var studentName = row.GetOrNull("StudentFullName")
-                        ?? throw new DomainValidationException("StudentFullName is required.");
-
-                    var normalizedEmail = parentEmail.Trim().ToLowerInvariant();
-                    var parentProfile = await _unitOfWork.Repository<ParentProfile>().Query()
-                        .Include(p => p.User)
-                        .FirstOrDefaultAsync(p => p.User.Email == normalizedEmail, cancellationToken)
-                        ?? throw new NotFoundException(
-                            $"No parent account found with email '{parentEmail}' — create the parent first, then import their students.");
-
-                    DateOnly? dateOfBirth = null;
-                    var dobText = row.GetOrNull("DateOfBirth");
-                    if (dobText is not null)
-                    {
-                        if (!DateOnly.TryParse(dobText, out var parsedDob))
-                        {
-                            throw new DomainValidationException($"DateOfBirth '{dobText}' is not a valid date — use YYYY-MM-DD.");
-                        }
-                        dateOfBirth = parsedDob;
-                    }
-
-                    var nameParts = studentName.Trim().Split(' ', 2);
-                    var firstName = nameParts[0];
-                    var lastName = nameParts.Length > 1 ? nameParts[1] : string.Empty;
-
-                    // Re-running the same file (or an overlapping one) must not silently
-                    // multiply this child under the same parent — that's exactly how the
-                    // wise.live migration and later re-imports produced dozens of duplicate
-                    // profiles indistinguishable in the batch "assign student" picker.
-                    var alreadyExists = await _unitOfWork.Repository<Child>().ExistsAsync(
-                        c => c.ParentProfileId == parentProfile.Id
-                            && c.FirstName.ToLower() == firstName.ToLower()
-                            && c.LastName.ToLower() == lastName.ToLower(),
-                        cancellationToken);
-                    if (alreadyExists)
-                    {
-                        throw new ConflictException(
-                            $"'{studentName}' already exists under parent '{parentEmail}' — skipped to avoid a duplicate profile.");
-                    }
-
-                    var child = new Child
-                    {
-                        ParentProfileId = parentProfile.Id,
-                        FirstName = firstName,
-                        LastName = lastName,
-                        DateOfBirth = dateOfBirth,
-                        AcademicLevel = row.GetOrNull("AcademicLevel"),
-                        IsActive = true,
-                    };
-                    await _unitOfWork.Repository<Child>().AddAsync(child, cancellationToken);
-                    await _auditLog.StageAsync(AuditAction.Create, nameof(Child), child.Id.ToString(), cancellationToken: cancellationToken);
-                    await _unitOfWork.SaveChangesAsync(cancellationToken);
-
-                    result.SucceededCount++;
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    result.FailedCount++;
-                    result.Errors.Add(new BulkImportRowError { RowNumber = rowNumber, Message = ex.Message });
-                }
-            }
-
-            return result;
-        }
-
         public async Task<string> ExportStudentsCsvAsync(CancellationToken cancellationToken = default)
         {
             var students = await ListAllStudentsAsync(cancellationToken);
-            string[] headers = ["FullName", "ParentName", "Age", "AcademicLevel", "CourseName", "IsActive"];
+            string[] headers = ["FullName", "GuardianName", "Age", "AcademicLevel", "CourseName", "IsActive"];
             var rows = students.Select(s => new List<string?>
             {
-                s.FullName, s.ParentName, s.Age?.ToString(), s.AcademicLevel, s.CourseName, s.IsActive ? "true" : "false",
+                s.FullName, s.GuardianName, s.Age?.ToString(), s.AcademicLevel, s.CourseName, s.IsActive ? "true" : "false",
             });
             return CsvWriter.BuildCsv(headers, rows);
         }
@@ -773,29 +707,26 @@ namespace iucs.ace.application.Services
                 "Provide the child's name for approval: the form has no 'childName' answer to fall back on.");
         }
 
-        private async Task<ParentProfile> GetParentAsync(Guid parentUserId, CancellationToken cancellationToken)
-        {
-            return await _unitOfWork.Repository<ParentProfile>()
-                .FirstOrDefaultAsync(p => p.UserId == parentUserId, cancellationToken)
-                ?? throw new NotFoundException("No parent profile is linked to the current account.");
-        }
-
         private IQueryable<EnrollmentForm> BaseQuery()
         {
             return _unitOfWork.Repository<EnrollmentForm>().Query()
-                .Include(f => f.ParentProfile).ThenInclude(p => p.User);
+                .Include(f => f.StudentProfile).ThenInclude(p => p!.User);
         }
 
         private static EnrollmentFormDto ToDto(EnrollmentForm form)
         {
-            var parentUser = form.ParentProfile.User;
+            // Null until approval creates the Student account — until then the only contact
+            // ACE has is whatever the family gave at submission.
+            var studentUser = form.StudentProfile?.User;
             return new EnrollmentFormDto
             {
                 Id = form.Id,
-                ParentProfileId = form.ParentProfileId,
-                ParentName = $"{parentUser.FirstName} {parentUser.LastName}".Trim(),
-                ParentEmail = parentUser.Email,
-                ParentPhone = parentUser.Phone,
+                StudentProfileId = form.StudentProfileId,
+                ParentName = studentUser is not null
+                    ? $"{studentUser.FirstName} {studentUser.LastName}".Trim()
+                    : form.GuardianName ?? "",
+                ParentEmail = studentUser is not null ? form.StudentProfile!.GuardianEmail : form.GuardianEmail,
+                ParentPhone = studentUser?.Phone ?? form.GuardianPhone,
                 ChildId = form.ChildId,
                 FormDataJson = form.FormDataJson,
                 Status = form.Status,

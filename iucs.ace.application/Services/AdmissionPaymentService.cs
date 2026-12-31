@@ -141,12 +141,12 @@ namespace iucs.ace.application.Services
                 }
             }
 
-            var parentProfile = await EnsureParentProfileAsync(booking, cancellationToken);
+            var studentProfile = await EnsureParentProfileAsync(booking, cancellationToken);
 
             var invoice = await _billingService.CreateInvoiceAsync(
                 new CreateInvoiceRequest
                 {
-                    ParentProfileId = parentProfile.Id,
+                    StudentProfileId = studentProfile.Id,
                     CourseId = course.Id,
                     DepartmentId = course.DepartmentId,
                     Amount = amount,
@@ -296,7 +296,7 @@ namespace iucs.ace.application.Services
                 }
                 if (link.Parent is { } parent)
                 {
-                    var trackedParent = await _unitOfWork.Repository<ParentProfile>().TrackedQuery()
+                    var trackedParent = await _unitOfWork.Repository<StudentProfile>().TrackedQuery()
                         .FirstAsync(p => p.Id == parent.Id, cancellationToken);
                     trackedParent.TermsAcceptedAtUtc ??= acceptedAt;
                 }
@@ -318,8 +318,8 @@ namespace iucs.ace.application.Services
                 return null;
             }
 
-            var parent = await _unitOfWork.Repository<ParentProfile>().Query()
-                .FirstOrDefaultAsync(p => p.Id == invoice.ParentProfileId, cancellationToken);
+            var parent = await _unitOfWork.Repository<StudentProfile>().Query()
+                .FirstOrDefaultAsync(p => p.Id == invoice.StudentProfileId, cancellationToken);
             if (!await TermsRule.IsAcceptanceRequiredAsync(_unitOfWork, parent, cancellationToken))
             {
                 return null;
@@ -366,11 +366,11 @@ namespace iucs.ace.application.Services
                     "No payment has been received for this lead yet. Enroll as soon as the parent's payment comes in.");
             }
 
-            var invoiceParent = await _unitOfWork.Repository<ParentProfile>().Query()
+            var invoiceParent = await _unitOfWork.Repository<StudentProfile>().Query()
                 .Include(parent => parent.User)
-                .FirstOrDefaultAsync(parent => parent.Id == booking.Invoice.ParentProfileId, cancellationToken);
+                .FirstOrDefaultAsync(parent => parent.Id == booking.Invoice.StudentProfileId, cancellationToken);
             var user = invoiceParent?.User;
-            if (user is null || user.Role != UserRole.Parent
+            if (user is null || user.Role != UserRole.Student
                 || !string.Equals(user.Email, booking.ParentEmail.Trim(), StringComparison.OrdinalIgnoreCase))
             {
                 throw new DomainValidationException(
@@ -429,7 +429,9 @@ namespace iucs.ace.application.Services
             var result = await _demoBookingService.GetAsync(demoBookingId, cancellationToken);
             if (phoneOnly)
             {
-                var loginId = booking.ParentPhone ?? string.Empty;
+                // Phone login is retired: the exact key (the account's own, synthetic, User.Email)
+                // is what must be typed in, so it's what's shown here, never the phone number.
+                var loginId = StudentLogin.DisplayId(user.Email);
                 var loginUrl = BaseUrl() + "/login";
                 result.IssuedLogin = new IssuedParentLoginDto
                 {
@@ -455,7 +457,7 @@ namespace iucs.ace.application.Services
 
 
         /// <summary>The parent's account (silent, no email) and profile, reused if one exists.</summary>
-        private async Task<ParentProfile> EnsureParentProfileAsync(DemoBooking booking, CancellationToken cancellationToken)
+        private async Task<StudentProfile> EnsureParentProfileAsync(DemoBooking booking, CancellationToken cancellationToken)
         {
             var email = booking.ParentEmail.Trim().ToLowerInvariant();
             var existing = await _unitOfWork.Repository<User>().Query()
@@ -470,24 +472,24 @@ namespace iucs.ace.application.Services
                         FirstName = nameParts[0],
                         LastName = nameParts.Length > 1 ? nameParts[1] : string.Empty,
                         Phone = booking.ParentPhone,
-                        Role = UserRole.Parent,
+                        Role = UserRole.Student,
                         SuppressWelcomeEmail = true,
                     },
                     cancellationToken);
                 existing = await _unitOfWork.Repository<User>().Query().FirstAsync(u => u.Id == created.Id, cancellationToken);
             }
-            else if (existing.Role != UserRole.Parent)
+            else if (existing.Role != UserRole.Student)
             {
                 throw new DomainValidationException("That email belongs to a staff account, not a parent.");
             }
 
-            return await _unitOfWork.Repository<ParentProfile>().Query()
+            return await _unitOfWork.Repository<StudentProfile>().Query()
                 .FirstOrDefaultAsync(p => p.UserId == existing.Id, cancellationToken)
                 ?? throw new DomainValidationException("This parent account has no parent profile.");
         }
 
         /// <summary>Everything the public payment page needs, from either kind of /pay/{code} link.</summary>
-        private sealed record PayLink(Invoice Invoice, DemoBooking? Booking, ParentProfile? Parent, string ParentName, string ChildName, string CourseName);
+        private sealed record PayLink(Invoice Invoice, DemoBooking? Booking, StudentProfile? Parent, string ParentName, string ChildName, string CourseName);
 
         private async Task<PayLink> LoadPayLinkAsync(string token, CancellationToken cancellationToken)
         {
@@ -499,7 +501,7 @@ namespace iucs.ace.application.Services
                 var invoice = await _unitOfWork.Repository<Invoice>().Query()
                     .Include(i => i.Course)
                     .Include(i => i.Child)
-                    .Include(i => i.ParentProfile).ThenInclude(p => p.User)
+                    .Include(i => i.StudentProfile).ThenInclude(p => p.User)
                     .FirstOrDefaultAsync(i => i.Id == invoiceId, cancellationToken);
                 if (invoice is null || !InvoicePayToken.IsGenuine(token, invoiceId, invoice.PaymentLinkCode, _configuration["Jwt:SigningKey"]))
                 {
@@ -517,8 +519,8 @@ namespace iucs.ace.application.Services
                 return new PayLink(
                     invoice,
                     demo,
-                    invoice.ParentProfile,
-                    $"{invoice.ParentProfile.User.FirstName} {invoice.ParentProfile.User.LastName}".Trim(),
+                    invoice.StudentProfile,
+                    $"{invoice.StudentProfile.User.FirstName} {invoice.StudentProfile.User.LastName}".Trim(),
                     invoice.Child is { } child ? $"{child.FirstName} {child.LastName}".Trim()
                         : string.IsNullOrWhiteSpace(demo?.ChildName) ? "your child" : demo.ChildName,
                     invoice.Course?.Name ?? "Course fee");
@@ -526,7 +528,7 @@ namespace iucs.ace.application.Services
 
             var booking = await LoadByTokenAsync(token, cancellationToken);
             var email = booking.ParentEmail.Trim().ToLowerInvariant();
-            var bookingParent = await _unitOfWork.Repository<ParentProfile>().Query()
+            var bookingParent = await _unitOfWork.Repository<StudentProfile>().Query()
                 .FirstOrDefaultAsync(p => p.User.Email == email, cancellationToken);
             return new PayLink(booking.Invoice!, booking, bookingParent, booking.ParentName, booking.ChildName, booking.Course?.Name ?? "Course");
         }

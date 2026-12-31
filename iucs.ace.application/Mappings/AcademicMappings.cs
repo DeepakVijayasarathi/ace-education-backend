@@ -77,7 +77,7 @@ namespace iucs.ace.application.Mappings
                 AcademicLevel = enrollment.Child.AcademicLevel,
                 Status = enrollment.Status,
                 EnrolledAtUtc = enrollment.CreatedAtUtc,
-                ParentTimeZoneId = enrollment.Child.ParentProfile?.User?.TimeZoneId,
+                ParentTimeZoneId = enrollment.Child.StudentProfile?.User?.TimeZoneId,
             };
         }
 

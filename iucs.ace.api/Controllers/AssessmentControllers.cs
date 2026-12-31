@@ -12,7 +12,7 @@ namespace iucs.ace.api.Controllers
     internal static class AssessmentAccess
     {
         public const string Staff = $"{nameof(UserRole.Admin)},{nameof(UserRole.SubAdmin)},{nameof(UserRole.Teacher)}";
-        public const string StaffOrParent = $"{Staff},{nameof(UserRole.Parent)}";
+        public const string StaffOrParent = $"{Staff},{nameof(UserRole.Student)}";
 
         public static Guid Id(ClaimsPrincipal user) => Guid.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!);
 
@@ -149,7 +149,7 @@ namespace iucs.ace.api.Controllers
         public ChildResultsController(IAssessmentService assessments) => _assessments = assessments;
 
         private Task<ChildResultsDto> ResultsAsync(Guid childId, CancellationToken cancellationToken) =>
-            User.IsInRole(nameof(UserRole.Parent))
+            User.IsInRole(nameof(UserRole.Student))
                 ? _assessments.GetChildResultsForParentAsync(childId, AssessmentAccess.Id(User), cancellationToken)
                 : _assessments.GetChildResultsForStaffAsync(childId, AssessmentAccess.TeacherOnly(User), cancellationToken);
 

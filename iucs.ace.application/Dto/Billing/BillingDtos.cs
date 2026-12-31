@@ -59,7 +59,7 @@ namespace iucs.ace.application.Dto.Billing
 
         public string InvoiceNumber { get; set; } = null!;
 
-        public Guid ParentProfileId { get; set; }
+        public Guid StudentProfileId { get; set; }
 
         public Guid? ChildId { get; set; }
 
@@ -202,7 +202,7 @@ namespace iucs.ace.application.Dto.Billing
         public string? Currency { get; set; }
 
         [Required]
-        public Guid ParentProfileId { get; set; }
+        public Guid StudentProfileId { get; set; }
 
         public Guid? ChildId { get; set; }
 
@@ -227,7 +227,7 @@ namespace iucs.ace.application.Dto.Billing
     {
         public Guid Id { get; set; }
 
-        public Guid ParentProfileId { get; set; }
+        public Guid StudentProfileId { get; set; }
 
         public Guid ChildId { get; set; }
 
@@ -252,7 +252,7 @@ namespace iucs.ace.application.Dto.Billing
     public class CreateSubscriptionRequest
     {
         [Required]
-        public Guid ParentProfileId { get; set; }
+        public Guid StudentProfileId { get; set; }
 
         [Required]
         public Guid ChildId { get; set; }
@@ -272,7 +272,7 @@ namespace iucs.ace.application.Dto.Billing
     {
         public Guid Id { get; set; }
 
-        public Guid ParentProfileId { get; set; }
+        public Guid StudentProfileId { get; set; }
 
         public string ParentName { get; set; } = null!;
 

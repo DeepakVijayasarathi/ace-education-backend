@@ -15,7 +15,7 @@ namespace iucs.ace.api.Controllers
     /// <summary>Everything the signed-in parent's unified dashboard needs.</summary>
     [ApiController]
     [Route("api/parent-portal")]
-    [Authorize(Roles = nameof(UserRole.Parent))]
+    [Authorize(Roles = nameof(UserRole.Student))]
     public class ParentPortalController : ControllerBase
     {
         private readonly IParentPortalService _parentPortal;

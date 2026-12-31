@@ -42,7 +42,7 @@ namespace iucs.ace.application.Services
         /// <summary>A parent replies to one Bulk Email they received; fails if they already have,
         /// or the recipient row doesn't belong to them.</summary>
         Task ReplyToBulkEmailAsync(
-            Guid parentUserId, Guid bulkEmailRecipientId, ReplyToBulkEmailRequest request, CancellationToken cancellationToken = default);
+            Guid studentUserId, Guid bulkEmailRecipientId, ReplyToBulkEmailRequest request, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// Every individual (non-Bulk-Email) email ever sent, newest first -- the "Bulk Email

@@ -65,7 +65,7 @@ namespace iucs.ace.application.Services
         /// portal's own invoice download — the same "Bill of Supply" PDF, not a separate document.
         /// </summary>
         Task<(byte[] Content, string FileName)> GenerateParentInvoicePdfAsync(
-            Guid parentUserId,
+            Guid studentUserId,
             Guid invoiceId,
             CancellationToken cancellationToken = default);
 
@@ -101,7 +101,7 @@ namespace iucs.ace.application.Services
         /// The invoice must belong to the calling parent.
         /// </summary>
         Task<ParentPaymentResultDto> InitiateParentPaymentAsync(
-            Guid parentUserId,
+            Guid studentUserId,
             Guid invoiceId,
             InitiateParentPaymentRequest request,
             CancellationToken cancellationToken = default);
@@ -112,7 +112,7 @@ namespace iucs.ace.application.Services
         /// Mode "unavailable" carries the reason when the gateway can't run an inline checkout.
         /// </summary>
         Task<InlineCheckoutDto> StartParentInlineCheckoutAsync(
-            Guid parentUserId,
+            Guid studentUserId,
             Guid invoiceId,
             InitiateParentPaymentRequest request,
             CancellationToken cancellationToken = default);
@@ -123,7 +123,7 @@ namespace iucs.ace.application.Services
         /// flip to Paid immediately.
         /// </summary>
         Task<InvoiceDto> VerifyParentInlineCheckoutAsync(
-            Guid parentUserId,
+            Guid studentUserId,
             Guid invoiceId,
             VerifyInlineCheckoutRequest request,
             CancellationToken cancellationToken = default);
@@ -167,7 +167,7 @@ namespace iucs.ace.application.Services
         /// returns the (possibly updated) invoice.
         /// </summary>
         Task<InvoiceDto> ReconcileInvoicePaymentAsync(
-            Guid parentUserId,
+            Guid studentUserId,
             Guid invoiceId,
             CancellationToken cancellationToken = default);
 

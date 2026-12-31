@@ -18,12 +18,12 @@ namespace iucs.ace.tests
         {
             var teacherUser = await _db.SeedUserAsync("t@test.com", "x", UserRole.Teacher);
             var stranger = await _db.SeedUserAsync("s@test.com", "x", UserRole.Teacher);
-            var parentUser = await _db.SeedUserAsync("p@test.com", "x", UserRole.Parent);
+            var studentUser = await _db.SeedUserAsync("p@test.com", "x", UserRole.Student);
             var teacher = new TeacherProfile { UserId = teacherUser.Id };
             var category = new CourseCategory { Name = "Cat", DepartmentId = WellKnownDepartments.Phonics };
             var course = new Course { CourseCategory = category, Name = "Phonics", Type = CourseType.Group, DurationMinutes = 30, Price = 1, TotalSessions = 2, DepartmentId = WellKnownDepartments.Phonics };
             var batch = new Batch { Course = course, TeacherProfile = teacher, Name = "B1", Capacity = 5 };
-            var child = new Child { ParentProfile = new ParentProfile { UserId = parentUser.Id }, FirstName = "Asha", LastName = "Rao" };
+            var child = new Child { StudentProfile = new StudentProfile { UserId = studentUser.Id }, FirstName = "Asha", LastName = "Rao" };
             _db.Context.AddRange(teacher, category, course, batch, new BatchEnrollment { Batch = batch, Child = child });
             await _db.Context.SaveChangesAsync();
             var service = new CurriculumService(_db.UnitOfWork);
@@ -36,7 +36,7 @@ namespace iucs.ace.tests
             await Assert.ThrowsAsync<DomainValidationException>(() => service.RecordAssessmentAsync(request, stranger.Id));
             await service.RecordAssessmentAsync(request, teacherUser.Id);
 
-            var progress = Assert.Single(await service.GetForParentAsync(parentUser.Id));
+            var progress = Assert.Single(await service.GetForParentAsync(studentUser.Id));
             Assert.Equal(levels[1].Id, progress.CurrentLevelId);
             await Assert.ThrowsAsync<ConflictException>(() => service.DeleteLevelAsync(levels[0].Id));
         }

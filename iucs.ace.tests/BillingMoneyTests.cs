@@ -408,7 +408,7 @@ namespace iucs.ace.tests
             var child = await _db.Context.Children.AsNoTracking().SingleAsync();
             var subscription = new Subscription
             {
-                ParentProfileId = child.ParentProfileId, ChildId = child.Id, StartDate = DateOnly.FromDateTime(DateTime.UtcNow),
+                StudentProfileId = child.StudentProfileId, ChildId = child.Id, StartDate = DateOnly.FromDateTime(DateTime.UtcNow),
                 PackagePlan = new PackagePlan { Name = "Monthly", Price = 1000, BillingCycle = BillingCycle.Monthly },
             };
             _db.Context.Add(subscription);
@@ -555,8 +555,8 @@ namespace iucs.ace.tests
         {
             await SeedInvoiceAsync(1000, enrolled: true);
             await _db.SeedUserAsync("admin@test.com", "x", UserRole.Admin);
-            var parentUser = await _db.Context.Users.SingleAsync(u => u.Email == "parent@test.com");
-            parentUser.Phone = "9800000001";
+            var studentUser = await _db.Context.Users.SingleAsync(u => u.Email == "parent@test.com");
+            studentUser.Phone = "9800000001";
             var batch = await _db.Context.Batches.SingleAsync();
             batch.PaymentPlanType = BatchPaymentPlanType.AfterSessions;
             batch.PaymentAfterSessionsCount = 12;
@@ -674,10 +674,10 @@ namespace iucs.ace.tests
             await _db.Context.SaveChangesAsync();
         }
 
-        private async Task<(Guid ParentUserId, Guid InvoiceId)> SeedInvoiceAsync(decimal amount, bool enrolled = false)
+        private async Task<(Guid StudentUserId, Guid InvoiceId)> SeedInvoiceAsync(decimal amount, bool enrolled = false)
         {
             var user = await _db.SeedUserAsync("parent@test.com", "x");
-            var parent = new ParentProfile { UserId = user.Id };
+            var parent = new StudentProfile { UserId = user.Id };
             _db.Context.AddRange(parent,
                 new PaymentAccount { Name = "P", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "razorpay", GatewayAccountRef = "p" });
             if (enrolled)
@@ -691,14 +691,14 @@ namespace iucs.ace.tests
                 _db.Context.Add(new BatchEnrollment
                 {
                     Batch = new Batch { Course = course, TeacherProfile = teacher, Name = "Batch", Capacity = 5 },
-                    Child = new Child { ParentProfile = parent, FirstName = "Riya", LastName = "K" },
+                    Child = new Child { StudentProfile = parent, FirstName = "Riya", LastName = "K" },
                 });
             }
             await _db.Context.SaveChangesAsync();
 
             var invoice = await Billing().CreateInvoiceAsync(new CreateInvoiceRequest
             {
-                ParentProfileId = parent.Id, DepartmentId = WellKnownDepartments.Phonics, Amount = amount,
+                StudentProfileId = parent.Id, DepartmentId = WellKnownDepartments.Phonics, Amount = amount,
                 DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1)),
             });
             return (user.Id, invoice.Id);

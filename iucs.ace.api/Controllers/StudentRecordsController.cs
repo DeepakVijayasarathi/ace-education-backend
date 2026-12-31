@@ -103,7 +103,7 @@ namespace iucs.ace.api.Controllers
     /// <summary>A parent's own children only; the service checks ownership on every call.</summary>
     [ApiController]
     [Route("api/parent-portal/student-records")]
-    [Authorize(Roles = nameof(UserRole.Parent))]
+    [Authorize(Roles = nameof(UserRole.Student))]
     public class ParentStudentRecordsController : ControllerBase
     {
         private readonly IStudentRecordsService _records;

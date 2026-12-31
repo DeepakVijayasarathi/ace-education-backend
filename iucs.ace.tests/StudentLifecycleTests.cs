@@ -33,21 +33,21 @@ namespace iucs.ace.tests
 
         public void Dispose() => _db.Dispose();
 
-        private async Task<(Child Child, Guid ParentUserId, Batch From, Batch To)> Seed(int toCapacity = 5)
+        private async Task<(Child Child, Guid StudentUserId, Batch From, Batch To)> Seed(int toCapacity = 5)
         {
-            var parentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x");
+            var studentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x");
             var teacherUser = await _db.SeedUserAsync($"t-{Guid.NewGuid():N}@test.com", "x", UserRole.Teacher);
-            var parent = new ParentProfile { UserId = parentUser.Id };
+            var parent = new StudentProfile { UserId = studentUser.Id };
             var teacher = new TeacherProfile { UserId = teacherUser.Id };
             var category = new CourseCategory { Name = "Phonics", DepartmentId = WellKnownDepartments.Phonics };
             var course = new Course { CourseCategory = category, Name = "Phonics 1", DepartmentId = WellKnownDepartments.Phonics, TotalSessions = 24, DurationMinutes = 45 };
-            var child = new Child { ParentProfile = parent, FirstName = "Asha", LastName = "Rao" };
+            var child = new Child { StudentProfile = parent, FirstName = "Asha", LastName = "Rao" };
             var from = new Batch { Course = course, TeacherProfile = teacher, Name = "Morning", Capacity = 5 };
             var to = new Batch { Course = course, TeacherProfile = teacher, Name = "Evening", Capacity = toCapacity };
             _db.Context.AddRange(parent, teacher, course, child, from, to);
             _db.Context.BatchEnrollments.Add(new BatchEnrollment { Batch = from, Child = child });
             await _db.Context.SaveChangesAsync();
-            return (child, parentUser.Id, from, to);
+            return (child, studentUser.Id, from, to);
         }
 
         private static TransferStudentRequest Move(Child child, Batch from, Batch to, bool cancel = false) => new()
@@ -122,7 +122,7 @@ namespace iucs.ace.tests
         [Fact]
         public async Task Stars_are_only_the_childs_own_and_only_for_their_parent()
         {
-            var (child, parentUserId, from, _) = await Seed();
+            var (child, studentUserId, from, _) = await Seed();
             var mine = new ClassSession { BatchId = from.Id, TeacherProfileId = from.TeacherProfileId };
             var elsewhere = new ClassSession { TeacherProfileId = from.TeacherProfileId };
             _db.Context.ClassSessions.AddRange(mine, elsewhere);
@@ -131,7 +131,7 @@ namespace iucs.ace.tests
                 new StudentAward { ClassSessionId = elsewhere.Id, ParticipantName = "Asha Rao", Kind = AwardKind.Star, Points = 7 });
             await _db.Context.SaveChangesAsync();
 
-            Assert.Equal(2, (await _studentHome.GetStarsAsync(parentUserId, child.Id)).Stars);
+            Assert.Equal(2, (await _studentHome.GetStarsAsync(studentUserId, child.Id)).Stars);
             await Assert.ThrowsAsync<NotFoundException>(() => _studentHome.GetStarsAsync(Guid.NewGuid(), child.Id));
         }
     }

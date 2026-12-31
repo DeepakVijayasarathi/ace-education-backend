@@ -225,7 +225,7 @@ namespace iucs.ace.application.Services
 
             // Only when a person creates the account: enrolment and demo booking must not stall a
             // family that is already paying over a number someone else also typed.
-            if (request.Role == UserRole.Parent && currentUserId.HasValue)
+            if (request.Role == UserRole.Student && currentUserId.HasValue)
             {
                 await EnsurePhoneFreeForLoginAsync(null, request.Phone, cancellationToken);
             }
@@ -274,9 +274,18 @@ namespace iucs.ace.application.Services
 
             switch (request.Role)
             {
-                case UserRole.Parent:
-                    await _unitOfWork.Repository<ParentProfile>()
-                        .AddAsync(new ParentProfile { User = user }, cancellationToken);
+                case UserRole.Student:
+                    await _unitOfWork.Repository<StudentProfile>()
+                        .AddAsync(
+                            new StudentProfile
+                            {
+                                User = user,
+                                // Until an enrollment form says otherwise, whoever the account was opened for is the contact.
+                                GuardianName = $"{user.FirstName} {user.LastName}".Trim(),
+                                GuardianEmail = ParentLogin.IsDeliverable(user.Email) ? user.Email : null,
+                                GuardianPhone = user.Phone,
+                            },
+                            cancellationToken);
                     break;
                 case UserRole.Teacher:
                     await _unitOfWork.Repository<TeacherProfile>()
@@ -346,7 +355,7 @@ namespace iucs.ace.application.Services
                 await EnsureCanManageAccountAsync(user, currentUserId, cancellationToken);
             }
 
-            if (user.Role == UserRole.Parent)
+            if (user.Role == UserRole.Student)
             {
                 await EnsurePhoneFreeForLoginAsync(user, request.Phone, cancellationToken);
             }
@@ -460,7 +469,7 @@ namespace iucs.ace.application.Services
 
             var lastFour = phone[^4..];
             var candidates = await _unitOfWork.Repository<User>().Query()
-                .Where(u => u.Role == UserRole.Parent && u.Id != parentId && u.Phone != null && u.Phone.Contains(lastFour))
+                .Where(u => u.Role == UserRole.Student && u.Id != parentId && u.Phone != null && u.Phone.Contains(lastFour))
                 .Select(u => u.Phone)
                 .ToListAsync(cancellationToken);
             if (candidates.Any(p => ParentLogin.NormalizePhone(p) == phone))
@@ -499,7 +508,7 @@ namespace iucs.ace.application.Services
             // subscription Active would let BillingBackgroundService keep invoicing (and
             // eventually suspend/dun) an account nobody can act on. Pausing is one-way here:
             // resuming billing after a restore is a deliberate admin call, not an automatic one.
-            if (user.Role == UserRole.Parent && wasActive && status != UserStatus.Active)
+            if (user.Role == UserRole.Student && wasActive && status != UserStatus.Active)
             {
                 await PauseSubscriptionsForParentUserAsync(id, cancellationToken);
             }
@@ -509,17 +518,17 @@ namespace iucs.ace.application.Services
             return user.ToDto();
         }
 
-        private async Task PauseSubscriptionsForParentUserAsync(Guid parentUserId, CancellationToken cancellationToken)
+        private async Task PauseSubscriptionsForParentUserAsync(Guid studentUserId, CancellationToken cancellationToken)
         {
-            var parentProfile = await _unitOfWork.Repository<ParentProfile>()
-                .FirstOrDefaultAsync(p => p.UserId == parentUserId, cancellationToken);
-            if (parentProfile is null)
+            var studentProfile = await _unitOfWork.Repository<StudentProfile>()
+                .FirstOrDefaultAsync(p => p.UserId == studentUserId, cancellationToken);
+            if (studentProfile is null)
             {
                 return;
             }
 
             var subscriptions = await _unitOfWork.Repository<Subscription>().TrackedQuery()
-                .Where(s => s.ParentProfileId == parentProfile.Id && s.Status == SubscriptionStatus.Active)
+                .Where(s => s.StudentProfileId == studentProfile.Id && s.Status == SubscriptionStatus.Active)
                 .ToListAsync(cancellationToken);
 
             foreach (var subscription in subscriptions)
@@ -546,7 +555,7 @@ namespace iucs.ace.application.Services
 
             await EnsureCanManageAccountAsync(user, currentUserId, cancellationToken);
             await EnsureCanGiveRoleAsync(newRole, currentUserId, cancellationToken);
-            if (newRole == UserRole.Parent)
+            if (newRole == UserRole.Student)
             {
                 await EnsurePhoneFreeForLoginAsync(null, user.Phone, cancellationToken);
             }
@@ -554,8 +563,8 @@ namespace iucs.ace.application.Services
             // Refuse to strand real operational history behind a profile we're about to remove.
             switch (user.Role)
             {
-                case UserRole.Parent:
-                    if (await _unitOfWork.Repository<Child>().ExistsAsync(c => c.ParentProfile.UserId == id, cancellationToken))
+                case UserRole.Student:
+                    if (await _unitOfWork.Repository<Child>().ExistsAsync(c => c.StudentProfile.UserId == id, cancellationToken))
                     {
                         throw new ConflictException(
                             "This parent has children on file — reassign or remove them before changing the account type.");
@@ -573,12 +582,12 @@ namespace iucs.ace.application.Services
             // Remove the old type's side record/grants.
             switch (user.Role)
             {
-                case UserRole.Parent:
-                    var parentProfile = await _unitOfWork.Repository<ParentProfile>()
+                case UserRole.Student:
+                    var studentProfile = await _unitOfWork.Repository<StudentProfile>()
                         .FirstOrDefaultAsync(p => p.UserId == id, cancellationToken);
-                    if (parentProfile is not null)
+                    if (studentProfile is not null)
                     {
-                        _unitOfWork.Repository<ParentProfile>().Remove(parentProfile);
+                        _unitOfWork.Repository<StudentProfile>().Remove(studentProfile);
                     }
                     break;
                 case UserRole.Teacher:
@@ -606,8 +615,8 @@ namespace iucs.ace.application.Services
             // Create the new type's side record (mirrors CreateAsync).
             switch (newRole)
             {
-                case UserRole.Parent:
-                    await _unitOfWork.Repository<ParentProfile>().AddAsync(new ParentProfile { User = user }, cancellationToken);
+                case UserRole.Student:
+                    await _unitOfWork.Repository<StudentProfile>().AddAsync(new StudentProfile { User = user }, cancellationToken);
                     break;
                 case UserRole.Teacher:
                     await _unitOfWork.Repository<TeacherProfile>().AddAsync(new TeacherProfile { User = user }, cancellationToken);
@@ -768,13 +777,13 @@ namespace iucs.ace.application.Services
             var welcomeTokens = new Dictionary<string, string>
             {
                 ["FirstName"] = user.FirstName,
-                ["Email"] = user.Email,
+                ["Email"] = StudentLogin.DisplayId(user.Email),
                 ["TemporaryPin"] = temporaryPin,
             };
             // WhatsApp/SMS are plain-text transports, not part of the Email Template Master.
             var plainBody =
                 $"Hello {user.FirstName},\n\nYour ACE Education (I) account is ready.\n\n" +
-                $"Login: {user.Email}\nTemporary PIN: {temporaryPin}\n\n" +
+                $"Login: {StudentLogin.DisplayId(user.Email)}\nTemporary PIN: {temporaryPin}\n\n" +
                 "Please sign in with this PIN. Contact your admin if you need it changed.";
             var (subject, emailHtmlBody) = await _emailTemplateService.RenderAsync(
                 "welcome-credentials", welcomeTokens, cancellationToken);
@@ -808,8 +817,19 @@ namespace iucs.ace.application.Services
                         break;
 
                     default:
-                        if (user.Role == UserRole.Parent)
-                            await _emailSender.SendRequiredAsync(user.Email, subject, emailHtmlBody, cancellationToken);
+                        if (user.Role == UserRole.Student)
+                        {
+                            // user.Email is the student's own synthetic login key, never a real
+                            // address — the guardian's actual inbox lives on StudentProfile.
+                            var guardianEmail = (await _unitOfWork.Repository<StudentProfile>()
+                                .FirstOrDefaultAsync(p => p.UserId == user.Id, cancellationToken))?.GuardianEmail;
+                            if (string.IsNullOrWhiteSpace(guardianEmail))
+                            {
+                                throw new DomainValidationException("This account has no guardian email on file.");
+                            }
+
+                            await _emailSender.SendRequiredAsync(guardianEmail, subject, emailHtmlBody, cancellationToken);
+                        }
                         else
                             await _emailSender.SendAsync(user.Email, subject, emailHtmlBody, cancellationToken);
                         break;
@@ -840,7 +860,7 @@ namespace iucs.ace.application.Services
                     Type = NotificationType.General,
                     Channel = notificationChannel,
                     Subject = subject,
-                    Body = $"Onboarding credentials re-sent to {user.Email}.",
+                    Body = $"Login details sent for {StudentLogin.DisplayId(user.Email)}.",
                     Status = NotificationStatus.Sent,
                     SentAtUtc = DateTime.UtcNow,
                 },
@@ -997,8 +1017,8 @@ namespace iucs.ace.application.Services
             // calendar, must be reassigned/removed through that flow first.
             switch (user.Role)
             {
-                case UserRole.Parent:
-                    if (await _unitOfWork.Repository<Child>().ExistsAsync(c => c.ParentProfile.UserId == id, cancellationToken))
+                case UserRole.Student:
+                    if (await _unitOfWork.Repository<Child>().ExistsAsync(c => c.StudentProfile.UserId == id, cancellationToken))
                     {
                         throw new ConflictException(
                             "This parent has children on file — reassign or remove them before deleting the account.");
@@ -1027,9 +1047,9 @@ namespace iucs.ace.application.Services
         public async Task<BulkImportResult> BulkImportAsync(
             Stream file, string fileName, UserRole role, bool suppressWelcomeEmail = false, CancellationToken cancellationToken = default)
         {
-            if (role != UserRole.Parent && role != UserRole.Teacher)
+            if (role != UserRole.Student && role != UserRole.Teacher)
             {
-                throw new DomainValidationException("Only Parent and Teacher accounts can be bulk-imported.");
+                throw new DomainValidationException("Only Student and Teacher accounts can be bulk-imported.");
             }
 
             var rows = _bulkFileReader.ReadRows(file, fileName);
@@ -1057,7 +1077,7 @@ namespace iucs.ace.application.Services
                         }
                     }
 
-                    if (role == UserRole.Parent)
+                    if (role == UserRole.Student)
                     {
                         await EnsurePhoneFreeForLoginAsync(null, row.GetOrNull("Phone"), cancellationToken);
                     }

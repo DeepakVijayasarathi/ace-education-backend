@@ -16,8 +16,8 @@ namespace iucs.ace.tests
         [Fact]
         public async Task Code_counts_for_others_but_not_yourself_and_pays_once_after_enrolment()
         {
-            var user = await _db.SeedUserAsync("parent@test.com", "x", UserRole.Parent);
-            var profile = new ParentProfile { UserId = user.Id };
+            var user = await _db.SeedUserAsync("parent@test.com", "x", UserRole.Student);
+            var profile = new StudentProfile { UserId = user.Id };
             _db.Context.Add(profile);
             await _db.Context.SaveChangesAsync();
             var service = new ReferralService(_db.UnitOfWork, new AuditLogService(_db.UnitOfWork, _db.CurrentUser));

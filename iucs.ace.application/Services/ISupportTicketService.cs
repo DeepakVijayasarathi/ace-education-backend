@@ -10,19 +10,19 @@ namespace iucs.ace.application.Services
     public interface ISupportTicketService
     {
         /// <summary>The parent's own tickets, most recently active first.</summary>
-        Task<IReadOnlyList<SupportTicketSummaryDto>> ListForParentAsync(Guid parentUserId, CancellationToken cancellationToken = default);
+        Task<IReadOnlyList<SupportTicketSummaryDto>> ListForParentAsync(Guid studentUserId, CancellationToken cancellationToken = default);
 
         /// <summary>One of the parent's own tickets with its thread; 404s for anyone else's.</summary>
-        Task<SupportTicketDetailDto> GetForParentAsync(Guid parentUserId, Guid ticketId, CancellationToken cancellationToken = default);
+        Task<SupportTicketDetailDto> GetForParentAsync(Guid studentUserId, Guid ticketId, CancellationToken cancellationToken = default);
 
         /// <summary>Opens a ticket with its first message and alerts every RM/Admin.</summary>
-        Task<SupportTicketDetailDto> CreateAsync(Guid parentUserId, CreateSupportTicketRequest request, CancellationToken cancellationToken = default);
+        Task<SupportTicketDetailDto> CreateAsync(Guid studentUserId, CreateSupportTicketRequest request, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// Adds the parent's message. Replying on a Resolved/Closed ticket reopens it, so a
         /// family never has to start over when the fix didn't hold.
         /// </summary>
-        Task<SupportTicketDetailDto> ParentReplyAsync(Guid parentUserId, Guid ticketId, ReplySupportTicketRequest request, CancellationToken cancellationToken = default);
+        Task<SupportTicketDetailDto> ParentReplyAsync(Guid studentUserId, Guid ticketId, ReplySupportTicketRequest request, CancellationToken cancellationToken = default);
 
         /// <summary>The staff queue, optionally one status only / matching a search term, most recently active first.</summary>
         Task<IReadOnlyList<SupportTicketSummaryDto>> ListForStaffAsync(SupportTicketStatus? status, string? search, CancellationToken cancellationToken = default);

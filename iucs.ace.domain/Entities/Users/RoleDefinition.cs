@@ -36,9 +36,9 @@ namespace iucs.ace.domain.Entities.Users
     }
 
     /// <summary>
-    /// System role names that mirror a fixed-portal UserRole (Admin/Teacher/Parent/
-    /// AdmissionTeam) or exist purely to back a non-staff feature (Student, seeded only
-    /// for the Parent's own "Student View" preview) — never a valid preset for a Sub
+    /// System role names that mirror a fixed-portal UserRole (Admin/Teacher/Student/
+    /// AdmissionTeam) or exist purely to back a non-staff feature ("student-experience",
+    /// the account's own "Student View" preview) — never a valid preset for a Sub
     /// Admin account. Stamping one of these onto a Sub Admin's RoleDefinitionId would
     /// make MenuService/AuthService's DefaultRoute lookup land — and let RequireAuth
     /// admit — that Sub Admin straight into the wrong portal, or grant a real staff
@@ -48,6 +48,6 @@ namespace iucs.ace.domain.Entities.Users
     public static class NonSubAdminPresetNames
     {
         public static readonly IReadOnlySet<string> Names =
-            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "admin", "teacher", "parent", "admission", "student" };
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "admin", "teacher", "student", "admission", "student-experience" };
     }
 }

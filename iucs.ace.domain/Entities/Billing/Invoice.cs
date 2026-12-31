@@ -14,7 +14,7 @@ namespace iucs.ace.domain.Entities.Billing
     [Index(nameof(InvoiceNumber), IsUnique = true)]
     [Index(nameof(Status), nameof(DueDate))]
     // GET /api/invoices pages newest-first over IssuedAtUtc (BillingService.ListInvoicesAsync);
-    // every current caller fetches unfiltered, so this — not a Status/ParentProfileId
+    // every current caller fetches unfiltered, so this — not a Status/StudentProfileId
     // composite — is what backs that Skip/Take instead of a full-table sort per page.
     [Index(nameof(IssuedAtUtc))]
     public class Invoice : AuditEntity
@@ -22,9 +22,9 @@ namespace iucs.ace.domain.Entities.Billing
         [MaxLength(50)]
         public string InvoiceNumber { get; set; } = null!;
 
-        public Guid ParentProfileId { get; set; }
+        public Guid StudentProfileId { get; set; }
 
-        public ParentProfile ParentProfile { get; set; } = null!;
+        public StudentProfile StudentProfile { get; set; } = null!;
 
         public Guid? ChildId { get; set; }
 

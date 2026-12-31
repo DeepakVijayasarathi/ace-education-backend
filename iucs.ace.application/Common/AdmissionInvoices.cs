@@ -37,7 +37,7 @@ namespace iucs.ace.application.Common
             var enrollments = unitOfWork.Repository<BatchEnrollment>().Query();
             var neverInAClass = await unitOfWork.Repository<Invoice>().Query()
                 .Where(i => (i.Status == InvoiceStatus.Pending || i.Status == InvoiceStatus.PartiallyPaid || i.Status == InvoiceStatus.Overdue)
-                            && !enrollments.Any(e => e.Child.ParentProfileId == i.ParentProfileId
+                            && !enrollments.Any(e => e.Child.StudentProfileId == i.StudentProfileId
                                                      && (i.ChildId == null || e.ChildId == i.ChildId)))
                 .Select(i => i.Id)
                 .ToListAsync(cancellationToken);

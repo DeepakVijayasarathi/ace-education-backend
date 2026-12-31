@@ -16,13 +16,13 @@ namespace iucs.ace.application.Services
         /// only; audit-logged under <paramref name="actorUserId"/>. The caller's permission to do
         /// this is checked by the controller.
         /// </summary>
-        Task<LoginResponse> StartViewAsParentAsync(Guid actorUserId, Guid parentUserId, CancellationToken cancellationToken = default);
+        Task<LoginResponse> StartViewAsParentAsync(Guid actorUserId, Guid studentUserId, CancellationToken cancellationToken = default);
 
         /// <summary>/auth/me for a view-as session: same read-only token, same original expiry.</summary>
-        Task<LoginResponse> GetViewAsCurrentUserAsync(Guid parentUserId, Guid actorUserId, DateTime expiresAtUtc, CancellationToken cancellationToken = default);
+        Task<LoginResponse> GetViewAsCurrentUserAsync(Guid studentUserId, Guid actorUserId, DateTime expiresAtUtc, CancellationToken cancellationToken = default);
 
         /// <summary>Records that the staff member closed their view-as session.</summary>
-        Task EndViewAsParentAsync(Guid parentUserId, CancellationToken cancellationToken = default);
+        Task EndViewAsParentAsync(Guid studentUserId, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// The account's current role/status/permissions, read fresh from the database —

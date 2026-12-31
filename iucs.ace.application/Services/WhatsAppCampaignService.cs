@@ -749,8 +749,8 @@ namespace iucs.ace.application.Services
                 case WhatsAppAudience.Batch:
                 {
                     var rows = await _unitOfWork.Repository<BatchEnrollment>().Query()
-                        .Where(e => e.BatchId == batchId && e.Status == EnrollmentStatus.Active && e.Child.ParentProfile.User.Status == UserStatus.Active)
-                        .Select(e => new { Batch = e.Batch.Name, Child = e.Child.FirstName, User = e.Child.ParentProfile.User })
+                        .Where(e => e.BatchId == batchId && e.Status == EnrollmentStatus.Active && e.Child.StudentProfile.User.Status == UserStatus.Active)
+                        .Select(e => new { Batch = e.Batch.Name, Child = e.Child.FirstName, User = e.Child.StudentProfile.User })
                         .ToListAsync(cancellationToken);
                     return rows.GroupBy(r => r.User.Id).Select(g => Parent(g.First().User, $"user:{g.Key}", null, new()
                     {
@@ -770,7 +770,7 @@ namespace iucs.ace.application.Services
                 default:
                 {
                     var parents = await _unitOfWork.Repository<User>().Query()
-                        .Where(u => u.Role == UserRole.Parent && u.Status == UserStatus.Active).ToListAsync(cancellationToken);
+                        .Where(u => u.Role == UserRole.Student && u.Status == UserStatus.Active).ToListAsync(cancellationToken);
                     return parents.Select(u => Parent(u, $"user:{u.Id}", null, [])).ToList();
                 }
             }
@@ -795,9 +795,9 @@ namespace iucs.ace.application.Services
             var today = IstTime.DateOf(nowUtc);
             var until = today.AddDays(campaign.Offset);
             var invoices = await _unitOfWork.Repository<Invoice>().Query()
-                .Include(i => i.Child).Include(i => i.Installments).Include(i => i.ParentProfile).ThenInclude(p => p.User)
+                .Include(i => i.Child).Include(i => i.Installments).Include(i => i.StudentProfile).ThenInclude(p => p.User)
                 .Where(i => (i.Status == InvoiceStatus.Pending || i.Status == InvoiceStatus.PartiallyPaid)
-                    && i.DueDate >= today && i.DueDate <= until && i.ParentProfile.User.Status == UserStatus.Active)
+                    && i.DueDate >= today && i.DueDate <= until && i.StudentProfile.User.Status == UserStatus.Active)
                 .ToListAsync(cancellationToken);
 
             return invoices.Select(i =>
@@ -805,7 +805,7 @@ namespace iucs.ace.application.Services
                 var (part, paid) = InstallmentSchedule.Allocate(i.Installments, i.AmountPaid).FirstOrDefault(x => x.Paid < x.Part.Amount);
                 var amount = part is null ? i.Amount - i.AmountPaid : part.Amount - paid;
                 // The due date is in the key, so each instalment gets its own reminder.
-                return Parent(i.ParentProfile.User, $"fee:{i.Id}:{i.DueDate:yyyyMMdd}", i.Id, new()
+                return Parent(i.StudentProfile.User, $"fee:{i.Id}:{i.DueDate:yyyyMMdd}", i.Id, new()
                 {
                     ["child_name"] = i.Child?.FirstName ?? "your child",
                     ["amount"] = (i.Currency == "INR" ? "₹" : i.Currency + " ") + amount.ToString(amount % 1 == 0 ? "#,##0" : "#,##0.00", CultureInfo.InvariantCulture),
@@ -831,8 +831,8 @@ namespace iucs.ace.application.Services
             var batchIds = classes.Select(s => s.BatchId).Distinct().ToList();
             var classIds = classes.Select(s => s.Id).ToList();
             var enrolled = (await _unitOfWork.Repository<BatchEnrollment>().Query()
-                    .Where(e => batchIds.Contains(e.BatchId) && e.Status == EnrollmentStatus.Active && e.Child.ParentProfile.User.Status == UserStatus.Active)
-                    .Select(e => new { e.BatchId, e.ChildId, Child = e.Child.FirstName, User = e.Child.ParentProfile.User })
+                    .Where(e => batchIds.Contains(e.BatchId) && e.Status == EnrollmentStatus.Active && e.Child.StudentProfile.User.Status == UserStatus.Active)
+                    .Select(e => new { e.BatchId, e.ChildId, Child = e.Child.FirstName, User = e.Child.StudentProfile.User })
                     .ToListAsync(cancellationToken))
                 .ToLookup(e => e.BatchId);
             var absent = (await _unitOfWork.Repository<SessionAttendance>().Query()

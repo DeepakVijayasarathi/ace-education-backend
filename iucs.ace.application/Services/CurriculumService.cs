@@ -56,7 +56,7 @@ namespace iucs.ace.application.Services
         Task SaveLevelAsync(Guid courseId, Guid? levelId, SaveLevelRequest request, CancellationToken cancellationToken = default);
         Task DeleteLevelAsync(Guid levelId, CancellationToken cancellationToken = default);
         Task RecordAssessmentAsync(SaveAssessmentRequest request, Guid? teacherUserId, CancellationToken cancellationToken = default);
-        Task<IReadOnlyList<StudentProgressDto>> GetForParentAsync(Guid parentUserId, CancellationToken cancellationToken = default);
+        Task<IReadOnlyList<StudentProgressDto>> GetForParentAsync(Guid studentUserId, CancellationToken cancellationToken = default);
     }
 
     public class CurriculumService : ICurriculumService
@@ -105,10 +105,10 @@ namespace iucs.ace.application.Services
             };
         }
 
-        public async Task<IReadOnlyList<StudentProgressDto>> GetForParentAsync(Guid parentUserId, CancellationToken cancellationToken = default)
+        public async Task<IReadOnlyList<StudentProgressDto>> GetForParentAsync(Guid studentUserId, CancellationToken cancellationToken = default)
         {
             var rows = await Enrollments(null)
-                .Where(e => e.Child.ParentProfile.UserId == parentUserId)
+                .Where(e => e.Child.StudentProfile.UserId == studentUserId)
                 .Select(e => new { e.ChildId, e.Child.FirstName, e.Child.LastName, CourseId = e.Batch.CourseId, Course = e.Batch.Course.Name })
                 .Distinct()
                 .ToListAsync(cancellationToken);

@@ -44,13 +44,13 @@ namespace iucs.ace.application.Services
 
         Task<StudentFile> GenerateIdCardAsync(Guid childId, CancellationToken cancellationToken = default);
 
-        Task<IReadOnlyList<StudentRecordDto>> ListForParentAsync(Guid parentUserId, CancellationToken cancellationToken = default);
+        Task<IReadOnlyList<StudentRecordDto>> ListForParentAsync(Guid studentUserId, CancellationToken cancellationToken = default);
 
-        Task<StudentRecordDto> UploadForParentAsync(Guid parentUserId, Guid childId, Guid requirementId, Stream content, string fileName, CancellationToken cancellationToken = default);
+        Task<StudentRecordDto> UploadForParentAsync(Guid studentUserId, Guid childId, Guid requirementId, Stream content, string fileName, CancellationToken cancellationToken = default);
 
-        Task<StudentFile> OpenDocumentForParentAsync(Guid parentUserId, Guid documentId, CancellationToken cancellationToken = default);
+        Task<StudentFile> OpenDocumentForParentAsync(Guid studentUserId, Guid documentId, CancellationToken cancellationToken = default);
 
-        Task<StudentFile> GenerateIdCardForParentAsync(Guid parentUserId, Guid childId, CancellationToken cancellationToken = default);
+        Task<StudentFile> GenerateIdCardForParentAsync(Guid studentUserId, Guid childId, CancellationToken cancellationToken = default);
     }
 
     public class StudentRecordsService : IStudentRecordsService
@@ -139,7 +139,7 @@ namespace iucs.ace.application.Services
         public async Task<IReadOnlyList<StudentRecordSummaryDto>> ListStudentsAsync(CancellationToken cancellationToken = default)
         {
             var children = await _unitOfWork.Repository<Child>().Query()
-                .Include(c => c.ParentProfile).ThenInclude(p => p.User)
+                .Include(c => c.StudentProfile).ThenInclude(p => p.User)
                 .OrderBy(c => c.FirstName).ThenBy(c => c.LastName)
                 .ToListAsync(cancellationToken);
             var mandatory = await _unitOfWork.Repository<DocumentRequirement>().Query()
@@ -194,8 +194,8 @@ namespace iucs.ace.application.Services
             {
                 ChildId = c.Id,
                 StudentName = $"{c.FirstName} {c.LastName}".Trim(),
-                ParentName = c.ParentProfile?.User is { } u ? $"{u.FirstName} {u.LastName}".Trim() : "—",
-                ParentPhone = c.ParentProfile?.User?.Phone,
+                ParentName = c.StudentProfile?.User is { } u ? $"{u.FirstName} {u.LastName}".Trim() : "—",
+                ParentPhone = c.StudentProfile?.User?.Phone,
                 Age = AgeInYears.From(c.DateOfBirth),
                 Grade = c.AcademicLevel,
                 Courses = enrollments.GetValueOrDefault(c.Id)?.Courses,
@@ -369,17 +369,17 @@ namespace iucs.ace.application.Services
                 StudentName = $"{child.FirstName} {child.LastName}".Trim(),
                 AdmissionNumber = number,
                 DateOfBirth = child.DateOfBirth,
-                ParentName = $"{child.ParentProfile.User.FirstName} {child.ParentProfile.User.LastName}".Trim(),
-                ParentPhone = child.ParentProfile.User.Phone,
+                ParentName = $"{child.StudentProfile.User.FirstName} {child.StudentProfile.User.LastName}".Trim(),
+                ParentPhone = child.StudentProfile.User.Phone,
                 Photo = await LoadPhotoAsync(childId, cancellationToken),
             });
             return new StudentFile(new MemoryStream(bytes), "application/pdf", $"id-card-{number}.pdf");
         }
 
-        public async Task<IReadOnlyList<StudentRecordDto>> ListForParentAsync(Guid parentUserId, CancellationToken cancellationToken = default)
+        public async Task<IReadOnlyList<StudentRecordDto>> ListForParentAsync(Guid studentUserId, CancellationToken cancellationToken = default)
         {
             var childIds = await _unitOfWork.Repository<Child>().Query()
-                .Where(c => c.ParentProfile.UserId == parentUserId)
+                .Where(c => c.StudentProfile.UserId == studentUserId)
                 .OrderBy(c => c.FirstName)
                 .Select(c => c.Id)
                 .ToListAsync(cancellationToken);
@@ -393,37 +393,37 @@ namespace iucs.ace.application.Services
         }
 
         public async Task<StudentRecordDto> UploadForParentAsync(
-            Guid parentUserId, Guid childId, Guid requirementId, Stream content, string fileName,
+            Guid studentUserId, Guid childId, Guid requirementId, Stream content, string fileName,
             CancellationToken cancellationToken = default)
         {
-            await EnsureOwnChildAsync(parentUserId, childId, cancellationToken);
+            await EnsureOwnChildAsync(studentUserId, childId, cancellationToken);
             return await UploadAsync(childId, requirementId, content, fileName, byStaff: false, cancellationToken);
         }
 
         public async Task<StudentFile> OpenDocumentForParentAsync(
-            Guid parentUserId, Guid documentId, CancellationToken cancellationToken = default)
+            Guid studentUserId, Guid documentId, CancellationToken cancellationToken = default)
         {
             var childId = await _unitOfWork.Repository<StudentDocument>().Query()
                 .Where(d => d.Id == documentId)
                 .Select(d => (Guid?)d.ChildId)
                 .FirstOrDefaultAsync(cancellationToken)
                 ?? throw new NotFoundException(nameof(StudentDocument), documentId);
-            await EnsureOwnChildAsync(parentUserId, childId, cancellationToken);
+            await EnsureOwnChildAsync(studentUserId, childId, cancellationToken);
             return await OpenDocumentAsync(documentId, cancellationToken);
         }
 
         public async Task<StudentFile> GenerateIdCardForParentAsync(
-            Guid parentUserId, Guid childId, CancellationToken cancellationToken = default)
+            Guid studentUserId, Guid childId, CancellationToken cancellationToken = default)
         {
-            await EnsureOwnChildAsync(parentUserId, childId, cancellationToken);
+            await EnsureOwnChildAsync(studentUserId, childId, cancellationToken);
             return await GenerateIdCardAsync(childId, cancellationToken);
         }
 
         /// <summary>"Not found" rather than "forbidden", so another family's ids can't be probed.</summary>
-        private async Task EnsureOwnChildAsync(Guid parentUserId, Guid childId, CancellationToken cancellationToken)
+        private async Task EnsureOwnChildAsync(Guid studentUserId, Guid childId, CancellationToken cancellationToken)
         {
             if (!await _unitOfWork.Repository<Child>().ExistsAsync(
-                    c => c.Id == childId && c.ParentProfile.UserId == parentUserId, cancellationToken))
+                    c => c.Id == childId && c.StudentProfile.UserId == studentUserId, cancellationToken))
             {
                 throw new NotFoundException(nameof(Child), childId);
             }
@@ -431,7 +431,7 @@ namespace iucs.ace.application.Services
 
         private async Task<Child> GetChildAsync(Guid childId, CancellationToken cancellationToken) =>
             await _unitOfWork.Repository<Child>().Query()
-                .Include(c => c.ParentProfile).ThenInclude(p => p.User)
+                .Include(c => c.StudentProfile).ThenInclude(p => p.User)
                 .FirstOrDefaultAsync(c => c.Id == childId, cancellationToken)
             ?? throw new NotFoundException(nameof(Child), childId);
 

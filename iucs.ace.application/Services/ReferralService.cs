@@ -14,7 +14,7 @@ namespace iucs.ace.application.Services
     {
         /// <summary>The family a code belongs to; null for an unknown code or someone referring themselves.</summary>
         Task<Guid?> ResolveAsync(string? code, string? phone, string? email, CancellationToken cancellationToken = default);
-        Task<MyReferralsDto> GetMineAsync(Guid parentUserId, CancellationToken cancellationToken = default);
+        Task<MyReferralsDto> GetMineAsync(Guid studentUserId, CancellationToken cancellationToken = default);
         Task<IReadOnlyList<ReferralDto>> ListAsync(CancellationToken cancellationToken = default);
         Task MarkPaidAsync(Guid leadId, decimal amount, CancellationToken cancellationToken = default);
     }
@@ -39,7 +39,7 @@ namespace iucs.ace.application.Services
         {
             var wanted = code?.Trim().ToUpperInvariant();
             if (string.IsNullOrEmpty(wanted)) return null;
-            var parent = await _unitOfWork.Repository<ParentProfile>().Query()
+            var parent = await _unitOfWork.Repository<StudentProfile>().Query()
                 .Where(p => p.ReferralCode == wanted)
                 .Select(p => new { p.Id, p.User.Email, p.User.Phone })
                 .FirstOrDefaultAsync(cancellationToken);
@@ -56,10 +56,10 @@ namespace iucs.ace.application.Services
             return self ? null : parent.Id;
         }
 
-        public async Task<MyReferralsDto> GetMineAsync(Guid parentUserId, CancellationToken cancellationToken = default)
+        public async Task<MyReferralsDto> GetMineAsync(Guid studentUserId, CancellationToken cancellationToken = default)
         {
-            var parent = await _unitOfWork.Repository<ParentProfile>()
-                .FirstOrDefaultAsync(p => p.UserId == parentUserId, cancellationToken)
+            var parent = await _unitOfWork.Repository<StudentProfile>()
+                .FirstOrDefaultAsync(p => p.UserId == studentUserId, cancellationToken)
                 ?? throw new NotFoundException("No parent profile is linked to the current account.");
             if (parent.ReferralCode is null)
             {
@@ -68,7 +68,7 @@ namespace iucs.ace.application.Services
                 {
                     code = RandomNumberGenerator.GetString(Alphabet, 7);
                 }
-                while (await _unitOfWork.Repository<ParentProfile>().ExistsAsync(p => p.ReferralCode == code, cancellationToken));
+                while (await _unitOfWork.Repository<StudentProfile>().ExistsAsync(p => p.ReferralCode == code, cancellationToken));
                 parent.ReferralCode = code;
                 await _unitOfWork.SaveChangesAsync(cancellationToken);
             }
@@ -93,7 +93,7 @@ namespace iucs.ace.application.Services
                 .OrderByDescending(l => l.CreatedAtUtc)
                 .ToListAsync(cancellationToken);
             var ids = leads.Select(l => l.ReferrerParentProfileId!.Value).Distinct().ToList();
-            var names = await _unitOfWork.Repository<ParentProfile>().Query()
+            var names = await _unitOfWork.Repository<StudentProfile>().Query()
                 .Where(p => ids.Contains(p.Id))
                 .Select(p => new { p.Id, p.User.FirstName, p.User.LastName })
                 .ToDictionaryAsync(p => p.Id, p => $"{p.FirstName} {p.LastName}".Trim(), cancellationToken);

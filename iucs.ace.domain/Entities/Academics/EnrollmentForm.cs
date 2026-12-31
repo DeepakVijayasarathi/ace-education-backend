@@ -16,9 +16,24 @@ namespace iucs.ace.domain.Entities.Academics
     [Index(nameof(Status))]
     public class EnrollmentForm : AuditEntity
     {
-        public Guid ParentProfileId { get; set; }
+        /// <summary>
+        /// Null until approval: submission is public and unauthenticated, so there is no
+        /// Student account yet to own this form. Approval creates one and fills this in.
+        /// </summary>
+        public Guid? StudentProfileId { get; set; }
 
-        public ParentProfile ParentProfile { get; set; } = null!;
+        public StudentProfile? StudentProfile { get; set; }
+
+        /// <summary>The guardian's name, phone and email as given at submission — the only
+        /// contact ACE has for this family until approval creates the student's own login.</summary>
+        [System.ComponentModel.DataAnnotations.MaxLength(200)]
+        public string? GuardianName { get; set; }
+
+        [System.ComponentModel.DataAnnotations.MaxLength(256)]
+        public string? GuardianEmail { get; set; }
+
+        [System.ComponentModel.DataAnnotations.MaxLength(20)]
+        public string? GuardianPhone { get; set; }
 
         /// <summary>Null until the form is approved and the child record is created/linked.</summary>
         public Guid? ChildId { get; set; }

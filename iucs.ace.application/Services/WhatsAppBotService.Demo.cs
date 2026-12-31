@@ -341,7 +341,7 @@ namespace iucs.ace.application.Services
         {
             var pattern = LeadService.PhonePattern(PhoneTail(from));
             var parents = (await _unitOfWork.Repository<User>().Query()
-                    .Where(u => u.Role == UserRole.Parent && u.Phone != null && EF.Functions.Like(u.Phone, pattern))
+                    .Where(u => u.Role == UserRole.Student && u.Phone != null && EF.Functions.Like(u.Phone, pattern))
                     .Select(u => new { u.Phone, u.Email }).ToListAsync(cancellationToken))
                 .Where(u => IsSameNumber(u.Phone!, from)).ToList();
             var email = parents.Count == 1 ? parents[0].Email : ParentLogin.IsDeliverable(leadEmail) ? leadEmail!.Trim() : null;

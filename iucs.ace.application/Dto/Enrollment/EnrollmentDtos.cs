@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using iucs.ace.application.Dto.Users;
 using iucs.ace.domain.Enums;
 
 namespace iucs.ace.application.Dto.Enrollment
@@ -7,13 +8,14 @@ namespace iucs.ace.application.Dto.Enrollment
     {
         public Guid Id { get; set; }
 
-        public Guid ParentProfileId { get; set; }
+        /// <summary>Null until the form is approved and a Student account is created for it.</summary>
+        public Guid? StudentProfileId { get; set; }
 
         public string ParentName { get; set; } = null!;
 
-        public string ParentEmail { get; set; } = null!;
+        public string? ParentEmail { get; set; }
 
-        /// <summary>From the parent's account; the form's own answer may hold a different number.</summary>
+        /// <summary>The guardian's phone as given at submission.</summary>
         public string? ParentPhone { get; set; }
 
         public Guid? ChildId { get; set; }
@@ -26,6 +28,31 @@ namespace iucs.ace.application.Dto.Enrollment
         public DateTime? SubmittedAtUtc { get; set; }
 
         public DateTime? ReviewedAtUtc { get; set; }
+
+        /// <summary>The Student ID the family signs in with; set only on the approval that created it.</summary>
+        public string? StudentLoginId { get; set; }
+
+        /// <summary>Whether the login was sent on the chosen channel; null when none was chosen.</summary>
+        public bool? CredentialsSent { get; set; }
+
+        /// <summary>Why sending failed, so admission can fix it and resend from Users.</summary>
+        public string? CredentialsError { get; set; }
+    }
+
+    /// <summary>Staff corrections before approval. Contacts left blank keep what the family gave.</summary>
+    public class UpdateEnrollmentFormRequest
+    {
+        [Required]
+        public string FormDataJson { get; set; } = null!;
+
+        [MaxLength(200)]
+        public string? GuardianName { get; set; }
+
+        [MaxLength(256)]
+        public string? GuardianEmail { get; set; }
+
+        [MaxLength(20)]
+        public string? GuardianPhone { get; set; }
     }
 
     public class SubmitEnrollmentFormRequest
@@ -34,17 +61,23 @@ namespace iucs.ace.application.Dto.Enrollment
         [Required]
         public string FormDataJson { get; set; } = null!;
 
-        /// <summary>
-        /// Set when the parent is filling in details (preferred schedule, school, start date, ...)
-        /// for a child who already exists -- e.g. one an admission counselor created at
-        /// enrollment. Approving such a form never creates a second child. Null = a new child.
-        /// </summary>
-        public Guid? ChildId { get; set; }
+        /// <summary>The guardian's name, given with this public, unauthenticated submission.</summary>
+        [Required]
+        [MaxLength(200)]
+        public string GuardianName { get; set; } = null!;
+
+        /// <summary>At least one of email/phone is required so admission can reach the family
+        /// and, on approval, deliver the new student's login.</summary>
+        [MaxLength(256)]
+        public string? GuardianEmail { get; set; }
+
+        [MaxLength(20)]
+        public string? GuardianPhone { get; set; }
 
         /// <summary>
-        /// The sent-back (Rejected) form being corrected; it must be one of the caller's own. Null keeps
-        /// the older behaviour: any rejected new-child form is reused, else a new one is made.
-        /// Ignored when staff edit a form, whose id is in the route.
+        /// The sent-back (Rejected) form being corrected. There is no login to check ownership
+        /// against pre-approval, so knowing this form's id is itself the proof -- the same id the
+        /// original Submit response returned. Null means a brand new submission.
         /// </summary>
         public Guid? FormId { get; set; }
     }
@@ -82,13 +115,20 @@ namespace iucs.ace.application.Dto.Enrollment
         /// later from Batches &gt; Assign Students).
         /// </summary>
         public Guid? BatchId { get; set; }
+
+        /// <summary>
+        /// Channel to deliver the new student's login + PIN on, admission's own choice. Null
+        /// approves without sending anything yet — the account still exists, and "Resend
+        /// credentials" on Users can send it later.
+        /// </summary>
+        public CredentialChannel? CredentialChannel { get; set; }
     }
 
     public class ChildDto
     {
         public Guid Id { get; set; }
 
-        public Guid ParentProfileId { get; set; }
+        public Guid StudentProfileId { get; set; }
 
         public string FirstName { get; set; } = null!;
 
@@ -106,14 +146,16 @@ namespace iucs.ace.application.Dto.Enrollment
     {
         public Guid Id { get; set; }
 
-        /// <summary>The owning parent profile — needed to start a subscription for this child.</summary>
-        public Guid ParentProfileId { get; set; }
+        /// <summary>The owning student profile — needed to start a subscription for this child.</summary>
+        public Guid StudentProfileId { get; set; }
 
-        /// <summary>The parent's own account id (User.Id) — distinct from ParentProfileId above.
-        /// The admin Users screen's parents list is keyed by this (it comes from the Users API,
-        /// not ParentProfile), so matching a child to its parent row there needs this, not
-        /// ParentProfileId.</summary>
-        public Guid ParentUserId { get; set; }
+        /// <summary>The student's own login account id (User.Id) — this is what credential actions
+        /// (resend credentials, reset PIN, view/hard-delete the account) on the Users → Students
+        /// tab act on, since the child record itself (Id above) has no login of its own.</summary>
+        public Guid StudentUserId { get; set; }
+
+        /// <summary>What the student types to sign in (their Student ID, or a real email on older accounts).</summary>
+        public string LoginId { get; set; } = string.Empty;
 
         public string FullName { get; set; } = null!;
 
@@ -121,9 +163,16 @@ namespace iucs.ace.application.Dto.Enrollment
 
         public string? AcademicLevel { get; set; }
 
-        public string ParentName { get; set; } = null!;
+        /// <summary>The guardian's name on file — contact info, not a second login.</summary>
+        public string GuardianName { get; set; } = null!;
 
         public string? CourseName { get; set; }
+
+        /// <summary>The student account's own login status (Active/Suspended/…).</summary>
+        public UserStatus Status { get; set; }
+
+        /// <summary>True when a system-issued PIN is stored (encrypted) and an admin can view it.</summary>
+        public bool PinViewable { get; set; }
 
         /// <summary>Relationship Manager's special enrolment notes, shown on the child profile.</summary>
         public string? RmNotes { get; set; }

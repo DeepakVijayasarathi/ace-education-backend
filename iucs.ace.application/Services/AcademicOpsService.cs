@@ -161,14 +161,14 @@ namespace iucs.ace.application.Services
                             $"{user.FirstName} {user.LastName}".Trim(), isReconnect, cancellationToken);
                     }
                 }
-                else if (user.Role == UserRole.Parent)
+                else if (user.Role == UserRole.Student)
                 {
                     if (session.BatchId is Guid batchId)
                     {
                         var children = await _unitOfWork.Repository<BatchEnrollment>().Query()
                             .Where(e => e.BatchId == batchId && e.Status == EnrollmentStatus.Active)
                             .Join(_unitOfWork.Repository<Child>().Query(), e => e.ChildId, c => c.Id, (e, c) => c)
-                            .Join(_unitOfWork.Repository<ParentProfile>().Query(), c => c.ParentProfileId, p => p.Id, (c, p) => new { c.Id, c.FirstName, c.LastName, p.UserId })
+                            .Join(_unitOfWork.Repository<StudentProfile>().Query(), c => c.StudentProfileId, p => p.Id, (c, p) => new { c.Id, c.FirstName, c.LastName, p.UserId })
                             .Where(x => x.UserId == userId)
                             .ToListAsync(cancellationToken);
 
@@ -874,7 +874,7 @@ namespace iucs.ace.application.Services
                 var batchIds = batchSessions.Select(s => s.BatchId!.Value).Distinct().ToList();
                 var enrollments = await _unitOfWork.Repository<BatchEnrollment>().Query()
                     .Where(e => e.Status == EnrollmentStatus.Active && batchIds.Contains(e.BatchId))
-                    .Select(e => new { e.BatchId, ParentUser = e.Child.ParentProfile.User })
+                    .Select(e => new { e.BatchId, ParentUser = e.Child.StudentProfile.User })
                     .ToListAsync(cancellationToken);
 
                 // Each parent sees only their OWN child's cancelled class(es), by name and time —
@@ -1419,15 +1419,15 @@ namespace iucs.ace.application.Services
             if (absentChildIds.Count > 0)
             {
                 var absentChildren = await _unitOfWork.Repository<Child>().Query()
-                    .Include(c => c.ParentProfile).ThenInclude(p => p.User)
+                    .Include(c => c.StudentProfile).ThenInclude(p => p.User)
                     .Where(c => absentChildIds.Contains(c.Id))
                     .ToListAsync(cancellationToken);
                 foreach (var child in absentChildren)
                 {
-                    var parentUser = child.ParentProfile.User;
+                    var studentUser = child.StudentProfile.User;
                     await _notificationService.SendTemplatedEmailAsync(
-                        parentUser.Id,
-                        parentUser.Email,
+                        studentUser.Id,
+                        studentUser.Email,
                         NotificationType.AttendanceUpdate,
                         "attendance-absent",
                         new Dictionary<string, string> { ["ChildFirstName"] = child.FirstName },

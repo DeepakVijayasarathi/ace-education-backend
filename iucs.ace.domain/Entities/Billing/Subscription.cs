@@ -16,9 +16,9 @@ namespace iucs.ace.domain.Entities.Billing
     [Index(nameof(Status), nameof(EndDate))]
     public class Subscription : AuditEntity
     {
-        public Guid ParentProfileId { get; set; }
+        public Guid StudentProfileId { get; set; }
 
-        public ParentProfile ParentProfile { get; set; } = null!;
+        public StudentProfile StudentProfile { get; set; } = null!;
 
         public Guid ChildId { get; set; }
 

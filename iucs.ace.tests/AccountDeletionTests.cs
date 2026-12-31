@@ -42,7 +42,7 @@ namespace iucs.ace.tests
         [Fact]
         public async Task A_wrong_pin_creates_nothing()
         {
-            var parent = await Seed("p@test.com", UserRole.Parent);
+            var parent = await Seed("p@test.com", UserRole.Student);
 
             await Assert.ThrowsAsync<DomainValidationException>(() => Request(parent.Id, "9999"));
             Assert.Empty(await _service.ListAsync());
@@ -61,7 +61,7 @@ namespace iucs.ace.tests
         [Fact]
         public async Task A_request_can_be_cancelled_and_is_not_duplicated()
         {
-            var parent = await Seed("p@test.com", UserRole.Parent);
+            var parent = await Seed("p@test.com", UserRole.Student);
             await Request(parent.Id);
             await Request(parent.Id);
             await FromWeb("P@test.com");
@@ -77,7 +77,7 @@ namespace iucs.ace.tests
         [Fact]
         public async Task The_web_form_accepts_unknown_contacts_without_saying_so()
         {
-            var parent = await Seed("p@test.com", UserRole.Parent);
+            var parent = await Seed("p@test.com", UserRole.Student);
             parent.Phone = "+91 98765 43210";
             await _db.Context.SaveChangesAsync();
             await Seed("boss@test.com", UserRole.Admin);
@@ -88,7 +88,7 @@ namespace iucs.ace.tests
 
             var list = await _service.ListAsync();
             Assert.Equal(3, list.Count);
-            Assert.Equal(UserRole.Parent, list.Single(r => r.AccountRole != null).AccountRole);
+            Assert.Equal(UserRole.Student, list.Single(r => r.AccountRole != null).AccountRole);
             var unmatched = list.First(r => r.AccountRole == null);
             await Assert.ThrowsAsync<DomainValidationException>(() => _service.ApproveAsync(unmatched.Id, _admin));
         }
@@ -96,18 +96,18 @@ namespace iucs.ace.tests
         [Fact]
         public async Task Approving_a_parent_deletes_the_family_and_keeps_only_financial_copies()
         {
-            var parent = await Seed("p@test.com", UserRole.Parent);
-            var profile = new ParentProfile { UserId = parent.Id };
-            var child = new Child { ParentProfile = profile, FirstName = "Asha", LastName = "Rao" };
+            var parent = await Seed("p@test.com", UserRole.Student);
+            var profile = new StudentProfile { UserId = parent.Id };
+            var child = new Child { StudentProfile = profile, FirstName = "Asha", LastName = "Rao" };
             _db.Context.Children.Add(child);
             await _db.Context.SaveChangesAsync();
             _db.Context.Invoices.Add(new Invoice
             {
-                InvoiceNumber = "INV-1", ParentProfile = profile, ChildId = child.Id, Amount = 100, Currency = "INR",
+                InvoiceNumber = "INV-1", StudentProfile = profile, ChildId = child.Id, Amount = 100, Currency = "INR",
                 PaymentAccount = new PaymentAccount { Name = "Main", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "razorpay", GatewayAccountRef = "acc" },
                 DepartmentId = WellKnownDepartments.Phonics,
             });
-            _db.Context.SupportTickets.Add(new SupportTicket { ParentUserId = parent.Id, ChildId = child.Id, Subject = "Help" });
+            _db.Context.SupportTickets.Add(new SupportTicket { StudentUserId = parent.Id, ChildId = child.Id, Subject = "Help" });
             await _db.Context.SaveChangesAsync();
             await Request(parent.Id);
             var id = await OnlyRequestId();
@@ -163,7 +163,7 @@ namespace iucs.ace.tests
         [Fact]
         public async Task A_rejection_needs_a_reason_the_holder_can_see()
         {
-            var parent = await Seed("p@test.com", UserRole.Parent);
+            var parent = await Seed("p@test.com", UserRole.Student);
             await Request(parent.Id);
             var id = await OnlyRequestId();
 

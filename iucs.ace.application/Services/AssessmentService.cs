@@ -27,7 +27,7 @@ namespace iucs.ace.application.Services
         Task<List<MarkRowDto>> GetMarksAsync(Guid examId, Guid? teacherUserId, CancellationToken cancellationToken = default);
         Task SaveMarksAsync(Guid examId, List<SaveMarkRequest> marks, Guid? teacherUserId, CancellationToken cancellationToken = default);
         Task<List<RankRowDto>> GetRankListAsync(Guid batchId, Guid? teacherUserId, CancellationToken cancellationToken = default);
-        Task<ChildResultsDto> GetChildResultsForParentAsync(Guid childId, Guid parentUserId, CancellationToken cancellationToken = default);
+        Task<ChildResultsDto> GetChildResultsForParentAsync(Guid childId, Guid studentUserId, CancellationToken cancellationToken = default);
         Task<ChildResultsDto> GetChildResultsForStaffAsync(Guid childId, Guid? teacherUserId, CancellationToken cancellationToken = default);
     }
 
@@ -292,10 +292,10 @@ namespace iucs.ace.application.Services
                 .ToList();
         }
 
-        public async Task<ChildResultsDto> GetChildResultsForParentAsync(Guid childId, Guid parentUserId, CancellationToken cancellationToken = default)
+        public async Task<ChildResultsDto> GetChildResultsForParentAsync(Guid childId, Guid studentUserId, CancellationToken cancellationToken = default)
         {
             var child = await _unitOfWork.Repository<Child>().Query()
-                .FirstOrDefaultAsync(c => c.Id == childId && c.ParentProfile.UserId == parentUserId, cancellationToken)
+                .FirstOrDefaultAsync(c => c.Id == childId && c.StudentProfile.UserId == studentUserId, cancellationToken)
                 ?? throw new NotFoundException(nameof(Child), childId);
             var result = await ResultsAsync(child, Enrollments().Where(e => e.ChildId == childId), cancellationToken);
 

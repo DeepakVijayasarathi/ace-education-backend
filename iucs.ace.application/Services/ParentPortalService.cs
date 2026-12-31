@@ -27,9 +27,9 @@ namespace iucs.ace.application.Services
             _unitOfWork = unitOfWork;
         }
 
-        public async Task<ParentDashboardDto> GetDashboardAsync(Guid parentUserId, CancellationToken cancellationToken = default)
+        public async Task<ParentDashboardDto> GetDashboardAsync(Guid studentUserId, CancellationToken cancellationToken = default)
         {
-            var parent = await GetParentAsync(parentUserId, cancellationToken);
+            var parent = await GetParentAsync(studentUserId, cancellationToken);
 
             // Loaded once for the whole sibling group and matched per child in memory below --
             // same reasoning as the batch/session/attendance queries further down. A suspension
@@ -39,7 +39,7 @@ namespace iucs.ace.application.Services
             // ever read as suspended even if FeeSuspension rows exist from before this was off.
             var activeSuspensions = await BillingSettings.IsSuspensionEnabledAsync(_unitOfWork, cancellationToken)
                 ? await _unitOfWork.Repository<FeeSuspension>().Query()
-                    .Where(s => s.ParentProfileId == parent.Id && s.Status == SuspensionStatus.Active)
+                    .Where(s => s.StudentProfileId == parent.Id && s.Status == SuspensionStatus.Active)
                     .ToListAsync(cancellationToken)
                 : new List<FeeSuspension>();
             var accountWideSuspension = activeSuspensions.FirstOrDefault(s => s.ChildId is null);
@@ -48,7 +48,7 @@ namespace iucs.ace.application.Services
             // read as *this* child's own status), plus family-level (ChildId null) invoices,
             // which affect every child the same way an account-wide suspension does.
             var invoiceStatusByChild = await _unitOfWork.Repository<Invoice>().Query()
-                .Where(i => i.ParentProfileId == parent.Id)
+                .Where(i => i.StudentProfileId == parent.Id)
                 .Select(i => new { i.ChildId, i.Status })
                 .ToListAsync(cancellationToken);
             var familyLevelHasOverdue = invoiceStatusByChild.Any(i => i.ChildId is null && i.Status == InvoiceStatus.Overdue);
@@ -56,7 +56,7 @@ namespace iucs.ace.application.Services
                 && (i.Status == InvoiceStatus.Pending || i.Status == InvoiceStatus.PartiallyPaid));
 
             var children = await _unitOfWork.Repository<Child>().Query()
-                .Where(c => c.ParentProfileId == parent.Id)
+                .Where(c => c.StudentProfileId == parent.Id)
                 .OrderBy(c => c.FirstName)
                 .ToListAsync(cancellationToken);
 
@@ -205,7 +205,7 @@ namespace iucs.ace.application.Services
             var allSuspended = children.Count > 0 && summaries.All(c => c.IsSuspended);
             return new ParentDashboardDto
             {
-                ParentProfileId = parent.Id,
+                StudentProfileId = parent.Id,
                 // The stored flag is only ever set by an approved enrollment form. A family whose
                 // child was bulk-imported (the wise.live migration) or otherwise added by staff
                 // has an active child but never went through that form, so the flag alone sent
@@ -222,15 +222,15 @@ namespace iucs.ace.application.Services
         }
 
         public async Task<IReadOnlyList<ClassSessionDto>> GetScheduleAsync(
-            Guid parentUserId,
+            Guid studentUserId,
             DateTime fromUtc,
             DateTime toUtc,
             CancellationToken cancellationToken = default)
         {
-            var parent = await GetParentAsync(parentUserId, cancellationToken);
+            var parent = await GetParentAsync(studentUserId, cancellationToken);
 
             var enrollments = await _unitOfWork.Repository<BatchEnrollment>().Query()
-                .Where(e => e.Child.ParentProfileId == parent.Id && e.Status == EnrollmentStatus.Active)
+                .Where(e => e.Child.StudentProfileId == parent.Id && e.Status == EnrollmentStatus.Active)
                 .Select(e => new { e.BatchId, e.ChildId })
                 .ToListAsync(cancellationToken);
             var batchIds = enrollments.Select(e => e.BatchId).Distinct().ToList();
@@ -241,8 +241,13 @@ namespace iucs.ace.application.Services
                 .ToDictionary(g => g.Key, g => g.Select(e => e.ChildId).ToList());
 
             var parentEmail = await _unitOfWork.Repository<User>().Query()
-                .Where(u => u.Id == parentUserId)
+                .Where(u => u.Id == studentUserId)
                 .Select(u => u.Email)
+                .FirstOrDefaultAsync(cancellationToken);
+
+            var guardianEmail = await _unitOfWork.Repository<StudentProfile>().Query()
+                .Where(p => p.UserId == studentUserId)
+                .Select(p => p.GuardianEmail)
                 .FirstOrDefaultAsync(cancellationToken);
 
             // Demo bookings track the lead by email (the parent may not have had an
@@ -255,7 +260,8 @@ namespace iucs.ace.application.Services
             var demoChildNameBySession = parentEmail is null
                 ? new Dictionary<Guid, string>()
                 : await _unitOfWork.Repository<DemoBooking>().Query()
-                    .Where(d => d.ClassSessionId != null && d.ParentEmail == parentEmail)
+                    .Where(d => d.ClassSessionId != null
+                        && (d.ParentEmail == parentEmail || (guardianEmail != null && d.ParentEmail == guardianEmail)))
                     .Select(d => new { SessionId = d.ClassSessionId!.Value, d.ChildName })
                     .ToDictionaryAsync(d => d.SessionId, d => d.ChildName, cancellationToken);
             var demoSessionIds = demoChildNameBySession.Keys.ToList();
@@ -321,7 +327,7 @@ namespace iucs.ace.application.Services
         private async Task<HashSet<Guid>> GetSharedFolderIdsAsync(Guid parentProfileId, CancellationToken cancellationToken)
         {
             var roots = await _unitOfWork.Repository<ResourceFolderAccess>().Query()
-                .Where(a => a.ParentProfileId == parentProfileId)
+                .Where(a => a.StudentProfileId == parentProfileId)
                 .Select(a => a.FolderId)
                 .ToListAsync(cancellationToken);
 
@@ -329,13 +335,13 @@ namespace iucs.ace.application.Services
             // evaluated now (a parent who enrols later gets them with no extra step). A child under an
             // active fee suspension doesn't unlock its batch's folders, same as batch-visible files.
             var suspendedChildIds = (await _unitOfWork.Repository<FeeSuspension>().Query()
-                    .Where(s => s.ParentProfileId == parentProfileId && s.Status == SuspensionStatus.Active && s.ChildId != null)
+                    .Where(s => s.StudentProfileId == parentProfileId && s.Status == SuspensionStatus.Active && s.ChildId != null)
                     .Select(s => s.ChildId!.Value)
                     .ToListAsync(cancellationToken))
                 .ToHashSet();
             var enrolledBatchIds = _unitOfWork.Repository<BatchEnrollment>().Query()
                 .Where(e => e.Status == EnrollmentStatus.Active
-                    && e.Child.ParentProfileId == parentProfileId
+                    && e.Child.StudentProfileId == parentProfileId
                     && !suspendedChildIds.Contains(e.ChildId))
                 .Select(e => e.BatchId);
             roots.AddRange(await _unitOfWork.Repository<ResourceFolderBatchAccess>().Query()
@@ -355,10 +361,10 @@ namespace iucs.ace.application.Services
         }
 
         public async Task<IReadOnlyList<ResourceDto>> GetResourcesAsync(
-            Guid parentUserId,
+            Guid studentUserId,
             CancellationToken cancellationToken = default)
         {
-            var parent = await GetParentAsync(parentUserId, cancellationToken);
+            var parent = await GetParentAsync(studentUserId, cancellationToken);
 
             // Account-wide suspension (family-level invoice overdue) blocks every child's
             // content outright. A per-child suspension only blocks resources reachable through
@@ -371,7 +377,7 @@ namespace iucs.ace.application.Services
 
             var granted = await _unitOfWork.Repository<ResourceAccess>().Query()
                 .Include(a => a.Resource)
-                .Where(a => a.ParentProfileId == parent.Id && a.VisibleOnDashboard)
+                .Where(a => a.StudentProfileId == parent.Id && a.VisibleOnDashboard)
                 .Select(a => a.Resource)
                 .ToListAsync(cancellationToken);
 
@@ -381,13 +387,13 @@ namespace iucs.ace.application.Services
             // grant stays visible regardless of which child triggered a per-child suspension --
             // a known, narrow gap versus the batch-derived list below, which resolves cleanly.
             var suspendedChildIds = (await _unitOfWork.Repository<FeeSuspension>().Query()
-                    .Where(s => s.ParentProfileId == parent.Id && s.Status == SuspensionStatus.Active && s.ChildId != null)
+                    .Where(s => s.StudentProfileId == parent.Id && s.Status == SuspensionStatus.Active && s.ChildId != null)
                     .Select(s => s.ChildId!.Value)
                     .ToListAsync(cancellationToken))
                 .ToHashSet();
             var enrolledBatchIds = _unitOfWork.Repository<BatchEnrollment>().Query()
                 .Where(e => e.Status == EnrollmentStatus.Active
-                    && e.Child.ParentProfileId == parent.Id
+                    && e.Child.StudentProfileId == parent.Id
                     && !suspendedChildIds.Contains(e.ChildId))
                 .Select(e => e.BatchId);
             var batchVisible = await _unitOfWork.Repository<ResourceBatchVisibility>().Query()
@@ -411,12 +417,12 @@ namespace iucs.ace.application.Services
         }
 
         public async Task<IReadOnlyList<InvoiceDto>> GetInvoicesAsync(
-            Guid parentUserId,
+            Guid studentUserId,
             CancellationToken cancellationToken = default)
         {
-            var parent = await GetParentAsync(parentUserId, cancellationToken);
+            var parent = await GetParentAsync(studentUserId, cancellationToken);
             var invoices = await _unitOfWork.Repository<Invoice>().Query()
-                .Where(i => i.ParentProfileId == parent.Id)
+                .Where(i => i.StudentProfileId == parent.Id)
                 .Include(i => i.Child)
                 // Admission / course-fee invoices are tied to the course directly (no subscription):
                 // without this the parent saw them with no course name.
@@ -429,11 +435,11 @@ namespace iucs.ace.application.Services
         }
 
         public async Task<ResourceDto> GetResourceForDownloadAsync(
-            Guid parentUserId,
+            Guid studentUserId,
             Guid resourceId,
             CancellationToken cancellationToken = default)
         {
-            var resource = await ResolveSharedResourceAsync(parentUserId, resourceId, cancellationToken);
+            var resource = await ResolveSharedResourceAsync(studentUserId, resourceId, cancellationToken);
 
             if (!resource.IsDownloadable)
             {
@@ -446,19 +452,19 @@ namespace iucs.ace.application.Services
         /// <summary>Same grant and suspension checks as a download, but for watching/reading in the
         /// portal, so it does not require the resource to be downloadable (recordings never are).</summary>
         public async Task<ResourceDto> GetResourceForViewAsync(
-            Guid parentUserId,
+            Guid studentUserId,
             Guid resourceId,
             CancellationToken cancellationToken = default)
         {
-            return (await ResolveSharedResourceAsync(parentUserId, resourceId, cancellationToken)).ToDto();
+            return (await ResolveSharedResourceAsync(studentUserId, resourceId, cancellationToken)).ToDto();
         }
 
         private async Task<Resource> ResolveSharedResourceAsync(
-            Guid parentUserId,
+            Guid studentUserId,
             Guid resourceId,
             CancellationToken cancellationToken)
         {
-            var parent = await GetParentAsync(parentUserId, cancellationToken);
+            var parent = await GetParentAsync(studentUserId, cancellationToken);
 
             if (await SuspensionCheck.IsAccountBlockedAsync(_unitOfWork, parent.Id, cancellationToken))
             {
@@ -472,7 +478,7 @@ namespace iucs.ace.application.Services
             // actually be downloaded despite showing up in the parent's resource list.
             var direct = await _unitOfWork.Repository<ResourceAccess>().Query()
                 .Include(a => a.Resource)
-                .FirstOrDefaultAsync(a => a.ParentProfileId == parent.Id && a.ResourceId == resourceId, cancellationToken);
+                .FirstOrDefaultAsync(a => a.StudentProfileId == parent.Id && a.ResourceId == resourceId, cancellationToken);
 
             var resource = direct?.Resource;
             if (resource is null)
@@ -491,7 +497,7 @@ namespace iucs.ace.application.Services
                 // this batch-visibility path can resolve which child grants access -- and
                 // therefore whether it's blocked by THAT child's own suspension specifically.
                 var enrolledBatches = await _unitOfWork.Repository<BatchEnrollment>().Query()
-                    .Where(e => e.Status == EnrollmentStatus.Active && e.Child.ParentProfileId == parent.Id)
+                    .Where(e => e.Status == EnrollmentStatus.Active && e.Child.StudentProfileId == parent.Id)
                     .Select(e => new { e.BatchId, e.ChildId })
                     .ToListAsync(cancellationToken);
                 var enrolledBatchIds = enrolledBatches.Select(e => e.BatchId).ToList();
@@ -519,9 +525,9 @@ namespace iucs.ace.application.Services
         }
 
         public async Task<IReadOnlyList<SessionRecordingDto>> GetRecordingsAsync(
-            Guid parentUserId, Guid sessionId, CancellationToken cancellationToken = default)
+            Guid studentUserId, Guid sessionId, CancellationToken cancellationToken = default)
         {
-            var parent = await GetParentAsync(parentUserId, cancellationToken);
+            var parent = await GetParentAsync(studentUserId, cancellationToken);
 
             var session = await _unitOfWork.Repository<ClassSession>().GetByIdAsync(sessionId, cancellationToken)
                 ?? throw new NotFoundException(nameof(ClassSession), sessionId);
@@ -530,7 +536,7 @@ namespace iucs.ace.application.Services
                 ? await _unitOfWork.Repository<BatchEnrollment>().Query()
                     .Where(e => e.BatchId == session.BatchId.Value
                         && e.Status == EnrollmentStatus.Active
-                        && e.Child.ParentProfileId == parent.Id)
+                        && e.Child.StudentProfileId == parent.Id)
                     .Select(e => e.ChildId)
                     .ToListAsync(cancellationToken)
                 : [];
@@ -577,12 +583,12 @@ namespace iucs.ace.application.Services
         /// (one enrollment/suspension check plus one query per completed session) with a single
         /// bulk query, the same fix already applied to the admin and teacher Recordings pages.</summary>
         public async Task<IReadOnlyList<ParentRecordingDto>> GetMyRecordingsAsync(
-            Guid parentUserId, CancellationToken cancellationToken = default)
+            Guid studentUserId, CancellationToken cancellationToken = default)
         {
-            var parent = await GetParentAsync(parentUserId, cancellationToken);
+            var parent = await GetParentAsync(studentUserId, cancellationToken);
 
             var enrollments = await _unitOfWork.Repository<BatchEnrollment>().Query()
-                .Where(e => e.Child.ParentProfileId == parent.Id && e.Status == EnrollmentStatus.Active)
+                .Where(e => e.Child.StudentProfileId == parent.Id && e.Status == EnrollmentStatus.Active)
                 .Select(e => new { e.BatchId, e.ChildId })
                 .ToListAsync(cancellationToken);
             if (enrollments.Count == 0)
@@ -601,7 +607,7 @@ namespace iucs.ace.application.Services
             var suspensionsEnabled = await BillingSettings.IsSuspensionEnabledAsync(_unitOfWork, cancellationToken);
             var activeSuspendedChildIds = suspensionsEnabled
                 ? await _unitOfWork.Repository<FeeSuspension>().Query()
-                    .Where(s => s.ParentProfileId == parent.Id && s.Status == SuspensionStatus.Active)
+                    .Where(s => s.StudentProfileId == parent.Id && s.Status == SuspensionStatus.Active)
                     .Select(s => s.ChildId)
                     .ToListAsync(cancellationToken)
                 : [];
@@ -638,29 +644,29 @@ namespace iucs.ace.application.Services
                 .ToList();
         }
 
-        public async Task<bool> IsTermsAcceptanceRequiredAsync(Guid parentUserId, CancellationToken cancellationToken = default)
+        public async Task<bool> IsTermsAcceptanceRequiredAsync(Guid studentUserId, CancellationToken cancellationToken = default)
         {
-            var parent = await GetParentAsync(parentUserId, cancellationToken);
+            var parent = await GetParentAsync(studentUserId, cancellationToken);
             return await TermsRule.IsAcceptanceRequiredAsync(_unitOfWork, parent, cancellationToken);
         }
 
-        public async Task AcceptTermsAsync(Guid parentUserId, CancellationToken cancellationToken = default)
+        public async Task AcceptTermsAsync(Guid studentUserId, CancellationToken cancellationToken = default)
         {
-            var parent = await GetParentAsync(parentUserId, cancellationToken);
+            var parent = await GetParentAsync(studentUserId, cancellationToken);
             if (parent.TermsAcceptedAtUtc is not null)
             {
                 return;
             }
 
             parent.TermsAcceptedAtUtc = DateTime.UtcNow;
-            _unitOfWork.Repository<ParentProfile>().Update(parent);
+            _unitOfWork.Repository<StudentProfile>().Update(parent);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
         }
 
-        private async Task<ParentProfile> GetParentAsync(Guid parentUserId, CancellationToken cancellationToken)
+        private async Task<StudentProfile> GetParentAsync(Guid studentUserId, CancellationToken cancellationToken)
         {
-            return await _unitOfWork.Repository<ParentProfile>()
-                .FirstOrDefaultAsync(p => p.UserId == parentUserId, cancellationToken)
+            return await _unitOfWork.Repository<StudentProfile>()
+                .FirstOrDefaultAsync(p => p.UserId == studentUserId, cancellationToken)
                 ?? throw new NotFoundException("No parent profile is linked to the current account.");
         }
     }

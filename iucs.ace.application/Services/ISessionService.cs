@@ -49,7 +49,7 @@ namespace iucs.ace.application.Services
         /// <summary>Staff correction: a batch class wrongly shown as Completed becomes Cancelled. Teacher pay is not changed.</summary>
         Task<ClassSessionDto> CorrectToCancelledAsync(Guid id, CancelSessionRequest request, CancellationToken cancellationToken = default);
 
-        Task<ClassSessionDto> CancelByParentAsync(Guid parentUserId, Guid sessionId, string reason, CancellationToken cancellationToken = default);
+        Task<ClassSessionDto> CancelByParentAsync(Guid studentUserId, Guid sessionId, string reason, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// Marks a session completed and, when all course sessions of the batch are done,

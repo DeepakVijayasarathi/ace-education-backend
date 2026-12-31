@@ -61,7 +61,7 @@ namespace iucs.ace.application.Services
 
             var open = await _unitOfWork.Repository<Invoice>().Query()
                 .Where(i => i.Status == InvoiceStatus.Pending || i.Status == InvoiceStatus.PartiallyPaid || i.Status == InvoiceStatus.Overdue)
-                .Select(i => new { Owed = (i.Amount - i.AmountPaid) * i.InrRate, Owner = i.ChildId ?? i.ParentProfileId })
+                .Select(i => new { Owed = (i.Amount - i.AmountPaid) * i.InrRate, Owner = i.ChildId ?? i.StudentProfileId })
                 .ToListAsync(cancellationToken);
 
             return new BusinessOverviewDto

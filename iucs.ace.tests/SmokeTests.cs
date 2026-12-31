@@ -118,7 +118,7 @@ namespace iucs.ace.tests
 
         private ChildSchedulePreferenceService CreateSchedulePreferenceService() => new(_db.UnitOfWork, _auditLog);
 
-        private EnrollmentService CreateEnrollmentService() => new(_db.UnitOfWork, _auditLog, CreateBillingService(), CreateBatchService(), _bulkFileReader);
+        private EnrollmentService CreateEnrollmentService() => new(_db.UnitOfWork, _auditLog, CreateBillingService(), CreateBatchService(), CreateUserService());
 
         private MenuService CreateMenuService() => new(_db.UnitOfWork, _auditLog);
 
@@ -184,7 +184,7 @@ namespace iucs.ace.tests
             var teacherPresentation = await controller.GetPresentation(session.Id, default);
             Assert.IsType<OkObjectResult>(teacherPresentation.Result);
 
-            var unrelatedParent = await _db.SeedUserAsync("unrelated-presentation@test.com", "x", UserRole.Parent);
+            var unrelatedParent = await _db.SeedUserAsync("unrelated-presentation@test.com", "x", UserRole.Student);
             httpContext.User = new ClaimsPrincipal(new ClaimsIdentity(
                 [new Claim(ClaimTypes.NameIdentifier, unrelatedParent.Id.ToString())], "test"));
             await Assert.ThrowsAsync<ForbiddenException>(() => controller.GetPresentation(session.Id, default));
@@ -403,13 +403,13 @@ namespace iucs.ace.tests
             session.ScheduledEndAtUtc = DateTime.UtcNow.AddMinutes(50);
             session.MeetingRoomId = "guest-link-room";
 
-            var parentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            parentUser.FirstName = "Priya";
-            parentUser.LastName = "Sharma";
-            parentUser.Phone = "9876500000";
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            var child = new Child { ParentProfile = parentProfile, FirstName = "Aarav", LastName = "Sharma" };
-            _db.Context.AddRange(parentProfile, child);
+            var studentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            studentUser.FirstName = "Priya";
+            studentUser.LastName = "Sharma";
+            studentUser.Phone = "9876500000";
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            var child = new Child { StudentProfile = studentProfile, FirstName = "Aarav", LastName = "Sharma" };
+            _db.Context.AddRange(studentProfile, child);
             await _db.Context.SaveChangesAsync();
             _db.Context.Add(new BatchEnrollment { BatchId = batch.Id, ChildId = child.Id, Status = EnrollmentStatus.Active });
             await _db.Context.SaveChangesAsync();
@@ -518,9 +518,9 @@ namespace iucs.ace.tests
         public async Task GuestLink_CreateRejectsAChildNotActivelyEnrolledInThatSessionsBatch()
         {
             var (session, _) = await SeedGuestLinkFixtureAsync();
-            var strangerChildUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var strangerParent = new ParentProfile { UserId = strangerChildUser.Id };
-            var strangerChild = new Child { ParentProfile = strangerParent, FirstName = "Not", LastName = "Enrolled" };
+            var strangerChildUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var strangerParent = new StudentProfile { UserId = strangerChildUser.Id };
+            var strangerChild = new Child { StudentProfile = strangerParent, FirstName = "Not", LastName = "Enrolled" };
             _db.Context.AddRange(strangerParent, strangerChild);
             await _db.Context.SaveChangesAsync();
 
@@ -751,14 +751,14 @@ namespace iucs.ace.tests
             var parentEmail = $"lead-{Guid.NewGuid():N}@test.com";
             var (session, _) = await SeedDemoSessionAsync(parentEmail, startAtUtc: DateTime.UtcNow.AddMinutes(5));
             session.MeetingRoomId = "gate-room";
-            var parentUser = await _db.SeedUserAsync(parentEmail, "x", UserRole.Parent);
-            _db.Context.ParentProfiles.Add(new ParentProfile { UserId = parentUser.Id });
+            var studentUser = await _db.SeedUserAsync(parentEmail, "x", UserRole.Student);
+            _db.Context.StudentProfiles.Add(new StudentProfile { UserId = studentUser.Id });
             await _db.Context.SaveChangesAsync();
 
-            await Assert.ThrowsAsync<ConflictException>(() => CreateSessionService().GetJitsiJoinAsync(session.Id, parentUser.Id));
+            await Assert.ThrowsAsync<ConflictException>(() => CreateSessionService().GetJitsiJoinAsync(session.Id, studentUser.Id));
 
             TeacherIsInClassroom(session.Id);
-            Assert.Equal("gate-room", (await CreateSessionService().GetJitsiJoinAsync(session.Id, parentUser.Id)).Room);
+            Assert.Equal("gate-room", (await CreateSessionService().GetJitsiJoinAsync(session.Id, studentUser.Id)).Room);
         }
 
         /// <summary>Cash an admin enters for a counselor counts in that counselor's monthly collection, and so in their salary.</summary>
@@ -1685,15 +1685,15 @@ namespace iucs.ace.tests
         public async Task CaptureJoinAttendance_ParentWithEnrolledChild_RecordsPresentAgainstThatChild()
         {
             var (batch, _, session) = await SeedBatchWithSessionAsync(totalSessions: 1);
-            var parentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            var child = new Child { ParentProfile = parentProfile, FirstName = "Kid", LastName = "One" };
-            _db.Context.AddRange(parentProfile, child);
+            var studentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            var child = new Child { StudentProfile = studentProfile, FirstName = "Kid", LastName = "One" };
+            _db.Context.AddRange(studentProfile, child);
             await _db.Context.SaveChangesAsync();
             _db.Context.Add(new BatchEnrollment { BatchId = batch.Id, ChildId = child.Id });
             await _db.Context.SaveChangesAsync();
 
-            await CreateAcademicOpsService().CaptureJoinAttendanceAsync(session.Id, parentUser.Id);
+            await CreateAcademicOpsService().CaptureJoinAttendanceAsync(session.Id, studentUser.Id);
 
             var row = Assert.Single(_db.Context.SessionAttendances.Where(a => a.ClassSessionId == session.Id));
             Assert.Equal(child.Id, row.ChildId);
@@ -1704,14 +1704,14 @@ namespace iucs.ace.tests
         public async Task CaptureJoinAttendance_ParentWithoutEnrolledChildInThisBatch_RecordsNothing()
         {
             var (_, _, session) = await SeedBatchWithSessionAsync(totalSessions: 1);
-            var parentUser = await _db.SeedUserAsync($"p2-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            var child = new Child { ParentProfile = parentProfile, FirstName = "Kid", LastName = "Two" };
-            _db.Context.AddRange(parentProfile, child);
+            var studentUser = await _db.SeedUserAsync($"p2-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            var child = new Child { StudentProfile = studentProfile, FirstName = "Kid", LastName = "Two" };
+            _db.Context.AddRange(studentProfile, child);
             await _db.Context.SaveChangesAsync();
             // Deliberately no BatchEnrollment for this child in this session's batch.
 
-            await CreateAcademicOpsService().CaptureJoinAttendanceAsync(session.Id, parentUser.Id);
+            await CreateAcademicOpsService().CaptureJoinAttendanceAsync(session.Id, studentUser.Id);
 
             Assert.Empty(_db.Context.SessionAttendances.Where(a => a.ClassSessionId == session.Id));
         }
@@ -1916,11 +1916,11 @@ namespace iucs.ace.tests
             // join was silently dropped even though they are a registered, signed-in account.
             var parentEmail = $"lead-{Guid.NewGuid():N}@test.com";
             var (session, booking) = await SeedDemoSessionAsync(parentEmail);
-            var parentUser = await _db.SeedUserAsync(parentEmail, "x", UserRole.Parent);
-            _db.Context.ParentProfiles.Add(new ParentProfile { UserId = parentUser.Id });
+            var studentUser = await _db.SeedUserAsync(parentEmail, "x", UserRole.Student);
+            _db.Context.StudentProfiles.Add(new StudentProfile { UserId = studentUser.Id });
             await _db.Context.SaveChangesAsync();
 
-            await CreateAcademicOpsService().CaptureJoinAttendanceAsync(session.Id, parentUser.Id);
+            await CreateAcademicOpsService().CaptureJoinAttendanceAsync(session.Id, studentUser.Id);
 
             var reloaded = await _db.Context.DemoBookings.FindAsync(booking.Id);
             Assert.NotNull(reloaded!.ParentJoinedAtUtc);
@@ -1935,8 +1935,8 @@ namespace iucs.ace.tests
             var primaryEmail = $"lead-{Guid.NewGuid():N}@test.com";
             var participantEmail = $"guardian-{Guid.NewGuid():N}@test.com";
             var (session, booking) = await SeedDemoSessionAsync(primaryEmail, participantEmail);
-            var participantUser = await _db.SeedUserAsync(participantEmail, "x", UserRole.Parent);
-            _db.Context.ParentProfiles.Add(new ParentProfile { UserId = participantUser.Id });
+            var participantUser = await _db.SeedUserAsync(participantEmail, "x", UserRole.Student);
+            _db.Context.StudentProfiles.Add(new StudentProfile { UserId = participantUser.Id });
             await _db.Context.SaveChangesAsync();
 
             await CreateAcademicOpsService().CaptureJoinAttendanceAsync(session.Id, participantUser.Id);
@@ -1950,8 +1950,8 @@ namespace iucs.ace.tests
         public async Task CaptureJoinAttendance_ParentOnDemoSession_NoMatchingEmail_RecordsNothing_AndNeverThrows()
         {
             var (session, booking) = await SeedDemoSessionAsync($"lead-{Guid.NewGuid():N}@test.com");
-            var unrelatedParent = await _db.SeedUserAsync($"other-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            _db.Context.ParentProfiles.Add(new ParentProfile { UserId = unrelatedParent.Id });
+            var unrelatedParent = await _db.SeedUserAsync($"other-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            _db.Context.StudentProfiles.Add(new StudentProfile { UserId = unrelatedParent.Id });
             await _db.Context.SaveChangesAsync();
 
             await CreateAcademicOpsService().CaptureJoinAttendanceAsync(session.Id, unrelatedParent.Id);
@@ -2077,12 +2077,12 @@ namespace iucs.ace.tests
             var parentEmail = $"lead-{Guid.NewGuid():N}@test.com";
             var (session, _) = await SeedDemoSessionAsync(parentEmail, startAtUtc: DateTime.UtcNow.AddMinutes(5));
             session.MeetingRoomId = "demo-room";
-            var parentUser = await _db.SeedUserAsync(parentEmail, "x", UserRole.Parent);
-            _db.Context.ParentProfiles.Add(new ParentProfile { UserId = parentUser.Id });
+            var studentUser = await _db.SeedUserAsync(parentEmail, "x", UserRole.Student);
+            _db.Context.StudentProfiles.Add(new StudentProfile { UserId = studentUser.Id });
             await _db.Context.SaveChangesAsync();
 
             TeacherIsInClassroom(session.Id);
-            var join = await CreateSessionService().GetJitsiJoinAsync(session.Id, parentUser.Id);
+            var join = await CreateSessionService().GetJitsiJoinAsync(session.Id, studentUser.Id);
             Assert.Equal("demo-room", join.Room);
         }
 
@@ -2094,15 +2094,15 @@ namespace iucs.ace.tests
             // withdrawn parent could still get into the live room even though their join was
             // never going to be recorded as attendance.
             var (batch, _, session) = await SeedBatchWithSessionAsync(totalSessions: 1);
-            var parentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            var child = new Child { ParentProfile = parentProfile, FirstName = "Kid", LastName = "Withdrawn" };
-            _db.Context.AddRange(parentProfile, child);
+            var studentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            var child = new Child { StudentProfile = studentProfile, FirstName = "Kid", LastName = "Withdrawn" };
+            _db.Context.AddRange(studentProfile, child);
             await _db.Context.SaveChangesAsync();
             _db.Context.Add(new BatchEnrollment { BatchId = batch.Id, ChildId = child.Id, Status = EnrollmentStatus.Withdrawn });
             await _db.Context.SaveChangesAsync();
 
-            var isParticipant = await CreateSessionService().IsSessionParticipantAsync(session.Id, parentUser.Id);
+            var isParticipant = await CreateSessionService().IsSessionParticipantAsync(session.Id, studentUser.Id);
             Assert.False(isParticipant);
         }
 
@@ -2194,7 +2194,7 @@ namespace iucs.ace.tests
         public async Task EnrolledStudentsReport_ListsEveryoneWhoPaidInTheMonth_NotOnlyFirstPayments()
         {
             var (billing, invoice) = await SeedInvoiceAsync(amount: 3000);
-            var child = new Child { ParentProfileId = invoice.ParentProfileId, FirstName = "Asha", LastName = "Returning" };
+            var child = new Child { StudentProfileId = invoice.StudentProfileId, FirstName = "Asha", LastName = "Returning" };
             _db.Context.Add(child);
             await _db.Context.SaveChangesAsync();
 
@@ -2205,7 +2205,7 @@ namespace iucs.ace.tests
             await _db.Context.SaveChangesAsync();
             var upgrade = await billing.CreateInvoiceAsync(new CreateInvoiceRequest
             {
-                ParentProfileId = invoice.ParentProfileId, DepartmentId = WellKnownDepartments.Phonics, Amount = 5000,
+                StudentProfileId = invoice.StudentProfileId, DepartmentId = WellKnownDepartments.Phonics, Amount = 5000,
                 DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(7)),
             });
             await billing.RecordPaymentAsync(upgrade.Id, new RecordPaymentRequest { Amount = 5000 });
@@ -2268,9 +2268,9 @@ namespace iucs.ace.tests
         public async Task ParentDashboard_CancelledClasses_AreNotTakenOffTheTotal()
         {
             var (batch, course, session) = await SeedBatchWithSessionAsync(totalSessions: 3);
-            var parentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parent = new ParentProfile { UserId = parentUser.Id };
-            var child = new Child { ParentProfile = parent, FirstName = "Kid", LastName = "Count" };
+            var studentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var parent = new StudentProfile { UserId = studentUser.Id };
+            var child = new Child { StudentProfile = parent, FirstName = "Kid", LastName = "Count" };
             _db.Context.AddRange(parent, child);
             _db.Context.Add(new BatchEnrollment { BatchId = batch.Id, Child = child, Status = EnrollmentStatus.Active });
             await _db.Context.SaveChangesAsync();
@@ -2287,7 +2287,7 @@ namespace iucs.ace.tests
             session.Status = SessionStatus.Cancelled;
             await _db.Context.SaveChangesAsync();
 
-            var dashboard = await new ParentPortalService(_db.UnitOfWork).GetDashboardAsync(parentUser.Id);
+            var dashboard = await new ParentPortalService(_db.UnitOfWork).GetDashboardAsync(studentUser.Id);
 
             var summary = Assert.Single(dashboard.Children);
             Assert.Equal((0, 3), (summary.ClassesCompleted, summary.ClassesRemaining));
@@ -2536,16 +2536,16 @@ namespace iucs.ace.tests
             // no fields for them at all. A course-linked invoice with no subscription at all
             // (no plan to prefer) should price them off that course.
             var (_, course, _) = await SeedBatchWithSessionAsync(totalSessions: 36, includeSession: false);
-            var parentUser = await _db.SeedUserAsync($"inv-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            _db.Context.AddRange(parentProfile,
+            var studentUser = await _db.SeedUserAsync($"inv-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            _db.Context.AddRange(studentProfile,
                 new PaymentAccount { Name = "P", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "t", GatewayAccountRef = "p" });
             await _db.Context.SaveChangesAsync();
 
             var billing = CreateBillingService();
             var invoiceDto = await billing.CreateInvoiceAsync(new CreateInvoiceRequest
             {
-                ParentProfileId = parentProfile.Id, DepartmentId = WellKnownDepartments.Phonics, CourseId = course.Id,
+                StudentProfileId = studentProfile.Id, DepartmentId = WellKnownDepartments.Phonics, CourseId = course.Id,
                 Amount = 6500, DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(7)),
             });
 
@@ -2566,9 +2566,9 @@ namespace iucs.ace.tests
             // SessionsIncluded and Price, not the plan's underlying course's own TotalSessions/
             // Price (a plan can legitimately include fewer sessions than the full course, e.g. a
             // trial or partial package). The more realistic "both linked" shape is covered next.
-            var parentUser = await _db.SeedUserAsync($"inv-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            var child = new Child { ParentProfile = parentProfile, FirstName = "Kid", LastName = "One" };
+            var studentUser = await _db.SeedUserAsync($"inv-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            var child = new Child { StudentProfile = studentProfile, FirstName = "Kid", LastName = "One" };
             var category = new CourseCategory { Name = $"Cat-{Guid.NewGuid():N}", DepartmentId = WellKnownDepartments.Phonics };
             var course = new Course
             {
@@ -2582,17 +2582,17 @@ namespace iucs.ace.tests
             };
             var subscription = new Subscription
             {
-                ParentProfile = parentProfile, Child = child, PackagePlan = plan,
+                StudentProfile = studentProfile, Child = child, PackagePlan = plan,
                 StartDate = DateOnly.FromDateTime(DateTime.UtcNow),
             };
-            _db.Context.AddRange(parentProfile, child, category, course, plan, subscription,
+            _db.Context.AddRange(studentProfile, child, category, course, plan, subscription,
                 new PaymentAccount { Name = "P", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "t", GatewayAccountRef = "p" });
             await _db.Context.SaveChangesAsync();
 
             var billing = CreateBillingService();
             var invoiceDto = await billing.CreateInvoiceAsync(new CreateInvoiceRequest
             {
-                ParentProfileId = parentProfile.Id, DepartmentId = WellKnownDepartments.Phonics, SubscriptionId = subscription.Id,
+                StudentProfileId = studentProfile.Id, DepartmentId = WellKnownDepartments.Phonics, SubscriptionId = subscription.Id,
                 Amount = 2000, DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(7)),
             });
 
@@ -2614,9 +2614,9 @@ namespace iucs.ace.tests
             // Course-first precedence would get wrong: that student's own plan (a discounted
             // or trial package, priced differently from the course's generic list price) must
             // still win over the course's own Price/TotalSessions.
-            var parentUser = await _db.SeedUserAsync($"inv-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            var child = new Child { ParentProfile = parentProfile, FirstName = "Kid", LastName = "One" };
+            var studentUser = await _db.SeedUserAsync($"inv-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            var child = new Child { StudentProfile = studentProfile, FirstName = "Kid", LastName = "One" };
             var category = new CourseCategory { Name = $"Cat-{Guid.NewGuid():N}", DepartmentId = WellKnownDepartments.Phonics };
             var course = new Course
             {
@@ -2630,17 +2630,17 @@ namespace iucs.ace.tests
             };
             var subscription = new Subscription
             {
-                ParentProfile = parentProfile, Child = child, PackagePlan = plan,
+                StudentProfile = studentProfile, Child = child, PackagePlan = plan,
                 StartDate = DateOnly.FromDateTime(DateTime.UtcNow),
             };
-            _db.Context.AddRange(parentProfile, child, category, course, plan, subscription,
+            _db.Context.AddRange(studentProfile, child, category, course, plan, subscription,
                 new PaymentAccount { Name = "P", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "t", GatewayAccountRef = "p" });
             await _db.Context.SaveChangesAsync();
 
             var billing = CreateBillingService();
             var invoiceDto = await billing.CreateInvoiceAsync(new CreateInvoiceRequest
             {
-                ParentProfileId = parentProfile.Id, DepartmentId = WellKnownDepartments.Phonics,
+                StudentProfileId = studentProfile.Id, DepartmentId = WellKnownDepartments.Phonics,
                 SubscriptionId = subscription.Id, CourseId = course.Id, // both linked, as a real subscription invoice would be
                 Amount = 6500, DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(7)),
             });
@@ -2734,7 +2734,7 @@ namespace iucs.ace.tests
         [Fact]
         public async Task FinalizeJibriRecording_SavesForOwner_WhenRoomIsPersonalRoom()
         {
-            var owner = await _db.SeedUserAsync($"pr-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
+            var owner = await _db.SeedUserAsync($"pr-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
             owner.PersonalMeetingRoomId = $"trn-personal-{Guid.NewGuid():N}";
             await _db.Context.SaveChangesAsync();
             var service = CreateSessionService(new FakeJitsiTokenService { ValidateFinalizeTokenResult = true });
@@ -2790,7 +2790,7 @@ namespace iucs.ace.tests
         [Fact]
         public async Task GetLiveObserverJoin_JoinsOwnersRoom_WhenPersonalRoomHasNoLiveClass()
         {
-            var owner = await _db.SeedUserAsync($"po-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
+            var owner = await _db.SeedUserAsync($"po-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
             owner.PersonalMeetingRoomId = $"trn-personal-{Guid.NewGuid():N}";
             await _db.Context.SaveChangesAsync();
 
@@ -2805,16 +2805,16 @@ namespace iucs.ace.tests
         [Fact]
         public async Task CreateInvoice_RoutesToMatchingDepartmentAccount_ByDefault()
         {
-            var parentUser = await _db.SeedUserAsync($"dept-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
+            var studentUser = await _db.SeedUserAsync($"dept-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
             var phonics = new PaymentAccount { Name = "Phonics", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "razorpay", GatewayAccountRef = "ph" };
             var maths = new PaymentAccount { Name = "Maths", DepartmentId = WellKnownDepartments.Maths, GatewayProvider = "cashfree", GatewayAccountRef = "ma" };
-            _db.Context.AddRange(parentProfile, phonics, maths);
+            _db.Context.AddRange(studentProfile, phonics, maths);
             await _db.Context.SaveChangesAsync();
 
             var invoice = await CreateBillingService().CreateInvoiceAsync(new CreateInvoiceRequest
             {
-                ParentProfileId = parentProfile.Id,
+                StudentProfileId = studentProfile.Id,
                 DepartmentId = WellKnownDepartments.Maths,
                 Amount = 500,
                 DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(7)),
@@ -2827,27 +2827,27 @@ namespace iucs.ace.tests
         [Fact]
         public async Task ListInvoices_WithoutChildId_StillShowsTheStudentName()
         {
-            var parentUser = await _db.SeedUserAsync($"stu-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
+            var studentUser = await _db.SeedUserAsync($"stu-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
             var phonics = new PaymentAccount { Name = "Phonics", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "razorpay", GatewayAccountRef = "ph" };
-            _db.Context.AddRange(parentProfile, phonics);
+            _db.Context.AddRange(studentProfile, phonics);
             await _db.Context.SaveChangesAsync();
-            _db.Context.Add(new Child { ParentProfileId = parentProfile.Id, FirstName = "Karthik", LastName = "R" });
+            _db.Context.Add(new Child { StudentProfileId = studentProfile.Id, FirstName = "Karthik", LastName = "R" });
             await _db.Context.SaveChangesAsync();
 
             await CreateBillingService().CreateInvoiceAsync(new CreateInvoiceRequest
             {
-                ParentProfileId = parentProfile.Id,
+                StudentProfileId = studentProfile.Id,
                 DepartmentId = WellKnownDepartments.Phonics,
                 Amount = 100,
                 DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(7)),
             });
 
-            var listed = await CreateBillingService().ListInvoicesAsync(null, parentProfile.Id, page: 1, pageSize: 10);
+            var listed = await CreateBillingService().ListInvoicesAsync(null, studentProfile.Id, page: 1, pageSize: 10);
             Assert.Equal("Karthik R", Assert.Single(listed.Items).ChildName);
 
             var searched = await CreateBillingService().ListInvoicesAsync(
-                null, parentProfile.Id, page: 1, pageSize: 10, search: "  kArThIk r ");
+                null, studentProfile.Id, page: 1, pageSize: 10, search: "  kArThIk r ");
             Assert.Equal(1, searched.TotalCount);
             Assert.Equal(listed.Items[0].Id, Assert.Single(searched.Items).Id);
         }
@@ -2896,10 +2896,10 @@ namespace iucs.ace.tests
         [Fact]
         public async Task ListInvoices_PagesNewestFirst_AndClampsAnOversizedPageSize()
         {
-            var parentUser = await _db.SeedUserAsync($"page-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
+            var studentUser = await _db.SeedUserAsync($"page-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
             var phonics = new PaymentAccount { Name = "Phonics", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "razorpay", GatewayAccountRef = "ph" };
-            _db.Context.AddRange(parentProfile, phonics);
+            _db.Context.AddRange(studentProfile, phonics);
             await _db.Context.SaveChangesAsync();
 
             var billing = CreateBillingService();
@@ -2907,35 +2907,35 @@ namespace iucs.ace.tests
             {
                 await billing.CreateInvoiceAsync(new CreateInvoiceRequest
                 {
-                    ParentProfileId = parentProfile.Id,
+                    StudentProfileId = studentProfile.Id,
                     DepartmentId = WellKnownDepartments.Phonics,
                     Amount = 100 + i,
                     DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(7)),
                 });
             }
 
-            var first = await billing.ListInvoicesAsync(null, parentProfile.Id, page: 1, pageSize: 2);
+            var first = await billing.ListInvoicesAsync(null, studentProfile.Id, page: 1, pageSize: 2);
             Assert.Equal(5, first.TotalCount);
             Assert.Equal(2, first.Items.Count);
             Assert.Equal(1, first.Page);
 
-            var second = await billing.ListInvoicesAsync(null, parentProfile.Id, page: 2, pageSize: 2);
+            var second = await billing.ListInvoicesAsync(null, studentProfile.Id, page: 2, pageSize: 2);
             Assert.Equal(2, second.Items.Count);
             // Pages must not overlap — IssuedAtUtc alone ties on rows created in the same tick,
             // so the ordering carries an Id tiebreaker to keep Skip/Take deterministic.
             Assert.Empty(first.Items.Select(i => i.Id).Intersect(second.Items.Select(i => i.Id)));
 
-            var third = await billing.ListInvoicesAsync(null, parentProfile.Id, page: 3, pageSize: 2);
+            var third = await billing.ListInvoicesAsync(null, studentProfile.Id, page: 3, pageSize: 2);
             Assert.Single(third.Items);
 
             var oldest = third.Items.Single();
             var searched = await billing.ListInvoicesAsync(
-                null, parentProfile.Id, page: 1, pageSize: 2, search: oldest.InvoiceNumber.ToLowerInvariant());
+                null, studentProfile.Id, page: 1, pageSize: 2, search: oldest.InvoiceNumber.ToLowerInvariant());
             Assert.Equal(1, searched.TotalCount);
             Assert.Equal(oldest.Id, Assert.Single(searched.Items).Id);
 
             // A caller asking for the whole table gets a bounded page back, not a table scan.
-            var greedy = await billing.ListInvoicesAsync(null, parentProfile.Id, page: 1, pageSize: 100_000);
+            var greedy = await billing.ListInvoicesAsync(null, studentProfile.Id, page: 1, pageSize: 100_000);
             Assert.Equal(200, greedy.PageSize);
         }
 
@@ -2969,15 +2969,15 @@ namespace iucs.ace.tests
         [Fact]
         public async Task PartialThenFullPayment_TransitionsInvoiceStatus()
         {
-            var parentUser = await _db.SeedUserAsync($"part-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            _db.Context.AddRange(parentProfile,
+            var studentUser = await _db.SeedUserAsync($"part-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            _db.Context.AddRange(studentProfile,
                 new PaymentAccount { Name = "P", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "t", GatewayAccountRef = "p" });
             await _db.Context.SaveChangesAsync();
             var billing = CreateBillingService();
             var invoice = await billing.CreateInvoiceAsync(new CreateInvoiceRequest
             {
-                ParentProfileId = parentProfile.Id, DepartmentId = WellKnownDepartments.Phonics, Amount = 1000,
+                StudentProfileId = studentProfile.Id, DepartmentId = WellKnownDepartments.Phonics, Amount = 1000,
                 DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(7)),
             });
 
@@ -2997,15 +2997,15 @@ namespace iucs.ace.tests
         [Fact]
         public async Task ThreeStepPartialPayment_AccumulatesAmountPaidCorrectly_AndOnlyFinalStepPays()
         {
-            var parentUser = await _db.SeedUserAsync($"part3-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            _db.Context.AddRange(parentProfile,
+            var studentUser = await _db.SeedUserAsync($"part3-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            _db.Context.AddRange(studentProfile,
                 new PaymentAccount { Name = "P", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "t", GatewayAccountRef = "p" });
             await _db.Context.SaveChangesAsync();
             var billing = CreateBillingService();
             var invoice = await billing.CreateInvoiceAsync(new CreateInvoiceRequest
             {
-                ParentProfileId = parentProfile.Id, DepartmentId = WellKnownDepartments.Phonics, Amount = 1000,
+                StudentProfileId = studentProfile.Id, DepartmentId = WellKnownDepartments.Phonics, Amount = 1000,
                 DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(7)),
             });
 
@@ -3029,37 +3029,37 @@ namespace iucs.ace.tests
         [Fact]
         public async Task InlineCheckout_SettlesOnlyWithVerifiedSignature()
         {
-            var parentUser = await _db.SeedUserAsync($"inline-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            _db.Context.AddRange(parentProfile,
+            var studentUser = await _db.SeedUserAsync($"inline-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            _db.Context.AddRange(studentProfile,
                 new PaymentAccount { Name = "P", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "razorpay", GatewayAccountRef = "p" });
             await _db.Context.SaveChangesAsync();
             var billing = CreateBillingService();
             var invoice = await billing.CreateInvoiceAsync(new CreateInvoiceRequest
             {
-                ParentProfileId = parentProfile.Id, DepartmentId = WellKnownDepartments.Phonics, Amount = 1000,
+                StudentProfileId = studentProfile.Id, DepartmentId = WellKnownDepartments.Phonics, Amount = 1000,
                 DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(7)),
             });
 
             var checkout = await billing.StartParentInlineCheckoutAsync(
-                parentUser.Id, invoice.Id, new InitiateParentPaymentRequest { MethodKey = "razorpay" });
+                studentUser.Id, invoice.Id, new InitiateParentPaymentRequest { MethodKey = "razorpay" });
             Assert.Equal("inline", checkout.Mode);
             Assert.NotNull(checkout.OrderId);
             Assert.Equal(100_000, checkout.Amount); // minor units: 1000.00 → paise
 
             // A forged/failed signature must not settle the invoice.
             await Assert.ThrowsAsync<DomainValidationException>(() => billing.VerifyParentInlineCheckoutAsync(
-                parentUser.Id, invoice.Id,
+                studentUser.Id, invoice.Id,
                 new VerifyInlineCheckoutRequest { OrderId = checkout.OrderId!, PaymentId = "pay_1", Signature = "forged" }));
             Assert.Equal(InvoiceStatus.Pending, (await _db.Context.Invoices.FindAsync(invoice.Id))!.Status);
 
             // An order belonging to a different invoice must not settle this one either.
             await Assert.ThrowsAsync<NotFoundException>(() => billing.VerifyParentInlineCheckoutAsync(
-                parentUser.Id, invoice.Id,
+                studentUser.Id, invoice.Id,
                 new VerifyInlineCheckoutRequest { OrderId = "order_someone_elses", PaymentId = "pay_1", Signature = "valid" }));
 
             var settled = await billing.VerifyParentInlineCheckoutAsync(
-                parentUser.Id, invoice.Id,
+                studentUser.Id, invoice.Id,
                 new VerifyInlineCheckoutRequest { OrderId = checkout.OrderId!, PaymentId = "pay_1", Signature = "valid" });
             Assert.Equal(InvoiceStatus.Paid, settled.Status);
         }
@@ -3067,27 +3067,27 @@ namespace iucs.ace.tests
         [Fact]
         public async Task FullPayment_AutoLiftsActiveFeeSuspension()
         {
-            var parentUser = await _db.SeedUserAsync($"susp-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            _db.Context.AddRange(parentProfile,
+            var studentUser = await _db.SeedUserAsync($"susp-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            _db.Context.AddRange(studentProfile,
                 new PaymentAccount { Name = "P", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "t", GatewayAccountRef = "p" });
             await _db.Context.SaveChangesAsync();
             var billing = CreateBillingService();
             var invoice = await billing.CreateInvoiceAsync(new CreateInvoiceRequest
             {
-                ParentProfileId = parentProfile.Id, DepartmentId = WellKnownDepartments.Phonics, Amount = 800,
+                StudentProfileId = studentProfile.Id, DepartmentId = WellKnownDepartments.Phonics, Amount = 800,
                 DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-1)),
             });
             _db.Context.FeeSuspensions.Add(new FeeSuspension
             {
-                ParentProfileId = parentProfile.Id, InvoiceId = invoice.Id,
+                StudentProfileId = studentProfile.Id, InvoiceId = invoice.Id,
                 Status = SuspensionStatus.Active, SuspendedAtUtc = DateTime.UtcNow,
             });
             await _db.Context.SaveChangesAsync();
 
             await billing.RecordPaymentAsync(invoice.Id, new RecordPaymentRequest { Amount = 800 });
 
-            var suspension = await _db.Context.FeeSuspensions.FirstAsync(s => s.ParentProfileId == parentProfile.Id);
+            var suspension = await _db.Context.FeeSuspensions.FirstAsync(s => s.StudentProfileId == studentProfile.Id);
             Assert.Equal(SuspensionStatus.Lifted, suspension.Status);
             Assert.True(suspension.AutoRestored);
         }
@@ -3098,21 +3098,21 @@ namespace iucs.ace.tests
             // A single suspension row can cover several overdue invoices at once
             // (BillingBackgroundService groups by parent) — paying off just one of them
             // must not restore access while another is still unpaid.
-            var parentUser = await _db.SeedUserAsync($"multi-susp-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            _db.Context.AddRange(parentProfile,
+            var studentUser = await _db.SeedUserAsync($"multi-susp-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            _db.Context.AddRange(studentProfile,
                 new PaymentAccount { Name = "P", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "t", GatewayAccountRef = "p" });
             await _db.Context.SaveChangesAsync();
             var billing = CreateBillingService();
 
             var invoiceA = await billing.CreateInvoiceAsync(new CreateInvoiceRequest
             {
-                ParentProfileId = parentProfile.Id, DepartmentId = WellKnownDepartments.Phonics, Amount = 500,
+                StudentProfileId = studentProfile.Id, DepartmentId = WellKnownDepartments.Phonics, Amount = 500,
                 DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-3)),
             });
             var invoiceB = await billing.CreateInvoiceAsync(new CreateInvoiceRequest
             {
-                ParentProfileId = parentProfile.Id, DepartmentId = WellKnownDepartments.Phonics, Amount = 300,
+                StudentProfileId = studentProfile.Id, DepartmentId = WellKnownDepartments.Phonics, Amount = 300,
                 DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-3)),
             });
             // Simulates BillingBackgroundService's overdue sweep + suspension, without
@@ -3121,7 +3121,7 @@ namespace iucs.ace.tests
             trackedB.Status = InvoiceStatus.Overdue;
             _db.Context.FeeSuspensions.Add(new FeeSuspension
             {
-                ParentProfileId = parentProfile.Id, InvoiceId = invoiceB.Id,
+                StudentProfileId = studentProfile.Id, InvoiceId = invoiceB.Id,
                 Status = SuspensionStatus.Active, SuspendedAtUtc = DateTime.UtcNow,
             });
             await _db.Context.SaveChangesAsync();
@@ -3130,22 +3130,22 @@ namespace iucs.ace.tests
 
             var paidA = await _db.Context.Invoices.FirstAsync(i => i.Id == invoiceA.Id);
             Assert.Equal(InvoiceStatus.Paid, paidA.Status);
-            var suspension = await _db.Context.FeeSuspensions.FirstAsync(s => s.ParentProfileId == parentProfile.Id);
+            var suspension = await _db.Context.FeeSuspensions.FirstAsync(s => s.StudentProfileId == studentProfile.Id);
             Assert.Equal(SuspensionStatus.Active, suspension.Status); // invoice B is still overdue
         }
 
         [Fact]
         public async Task Refund_RequestThenApprove_IsRecorded()
         {
-            var parentUser = await _db.SeedUserAsync($"ref-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            _db.Context.AddRange(parentProfile,
+            var studentUser = await _db.SeedUserAsync($"ref-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            _db.Context.AddRange(studentProfile,
                 new PaymentAccount { Name = "P", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "t", GatewayAccountRef = "p" });
             await _db.Context.SaveChangesAsync();
             var billing = CreateBillingService();
             var invoice = await billing.CreateInvoiceAsync(new CreateInvoiceRequest
             {
-                ParentProfileId = parentProfile.Id, DepartmentId = WellKnownDepartments.Phonics, Amount = 1000,
+                StudentProfileId = studentProfile.Id, DepartmentId = WellKnownDepartments.Phonics, Amount = 1000,
                 DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(7)),
             });
             await billing.RecordPaymentAsync(invoice.Id, new RecordPaymentRequest { Amount = 1000 });
@@ -3172,15 +3172,15 @@ namespace iucs.ace.tests
         public async Task Refund_NotifiesBillingStaffOnRequest_AndParentOnRejectOrProcess()
         {
             var adminUser = await _db.SeedUserAsync($"admin-{Guid.NewGuid():N}@test.com", "x", UserRole.Admin);
-            var parentUser = await _db.SeedUserAsync($"ref-notify-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            _db.Context.AddRange(parentProfile,
+            var studentUser = await _db.SeedUserAsync($"ref-notify-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            _db.Context.AddRange(studentProfile,
                 new PaymentAccount { Name = "P", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "t", GatewayAccountRef = "p" });
             await _db.Context.SaveChangesAsync();
             var billing = CreateBillingService();
             var invoice = await billing.CreateInvoiceAsync(new CreateInvoiceRequest
             {
-                ParentProfileId = parentProfile.Id, DepartmentId = WellKnownDepartments.Phonics, Amount = 1000,
+                StudentProfileId = studentProfile.Id, DepartmentId = WellKnownDepartments.Phonics, Amount = 1000,
                 DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(7)),
             });
             await billing.RecordPaymentAsync(invoice.Id, new RecordPaymentRequest { Amount = 1000 });
@@ -3194,29 +3194,29 @@ namespace iucs.ace.tests
             Assert.Contains(_emailSender.Sent, m => m.To == adminUser.Email && m.Subject.StartsWith("Refund requested"));
 
             await billing.ReviewRefundAsync(toReject.Id, new ReviewRefundRequest { Approve = false });
-            Assert.Contains(_emailSender.Sent, m => m.To == parentUser.Email && m.Subject.Contains("not approved"));
+            Assert.Contains(_emailSender.Sent, m => m.To == studentUser.Email && m.Subject.Contains("not approved"));
 
             var toApprove = await billing.RequestRefundAsync(new RequestRefundRequest
             {
                 PaymentTransactionId = txn.Id, Amount = 150, Reason = "Overcharged",
             });
             await billing.ReviewRefundAsync(toApprove.Id, new ReviewRefundRequest { Approve = true });
-            Assert.Contains(_emailSender.Sent, m => m.To == parentUser.Email && m.Subject.StartsWith("Your refund has been processed"));
+            Assert.Contains(_emailSender.Sent, m => m.To == studentUser.Email && m.Subject.StartsWith("Your refund has been processed"));
         }
 
         /// <summary>A paid invoice with a Requested refund on its transaction, ready to review.</summary>
         private async Task<RefundDto> SeedRequestedRefundAsync(FakePaymentGateway gateway)
         {
-            var parentUser = await _db.SeedUserAsync($"ref-race-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            _db.Context.AddRange(parentProfile,
+            var studentUser = await _db.SeedUserAsync($"ref-race-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            _db.Context.AddRange(studentProfile,
                 new PaymentAccount { Name = "P", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "t", GatewayAccountRef = "p" });
             await _db.Context.SaveChangesAsync();
 
             var billing = CreateBillingService(gateway);
             var invoice = await billing.CreateInvoiceAsync(new CreateInvoiceRequest
             {
-                ParentProfileId = parentProfile.Id, DepartmentId = WellKnownDepartments.Phonics, Amount = 1000,
+                StudentProfileId = studentProfile.Id, DepartmentId = WellKnownDepartments.Phonics, Amount = 1000,
                 DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(7)),
             });
             await billing.RecordPaymentAsync(invoice.Id, new RecordPaymentRequest { Amount = 1000 });
@@ -3299,16 +3299,16 @@ namespace iucs.ace.tests
             // overlapping second attempt with SQLSTATE 40001 and retrying it against the
             // committed balance — documented semantics, not observed here (see
             // UnitOfWork_SerializableTransaction_* for the retry machinery itself).
-            var parentUser = await _db.SeedUserAsync($"pay-race-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            _db.Context.AddRange(parentProfile,
+            var studentUser = await _db.SeedUserAsync($"pay-race-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            _db.Context.AddRange(studentProfile,
                 new PaymentAccount { Name = "P", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "t", GatewayAccountRef = "p" });
             await _db.Context.SaveChangesAsync();
 
             var billing1 = CreateBillingService();
             var invoice = await billing1.CreateInvoiceAsync(new CreateInvoiceRequest
             {
-                ParentProfileId = parentProfile.Id, DepartmentId = WellKnownDepartments.Phonics, Amount = 1000,
+                StudentProfileId = studentProfile.Id, DepartmentId = WellKnownDepartments.Phonics, Amount = 1000,
                 DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(7)),
             });
 
@@ -3414,15 +3414,15 @@ namespace iucs.ace.tests
         [Fact]
         public async Task ListInvoiceTransactions_ReportsAlreadyRefundedAndExcludesRejected()
         {
-            var parentUser = await _db.SeedUserAsync($"txn-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            _db.Context.AddRange(parentProfile,
+            var studentUser = await _db.SeedUserAsync($"txn-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            _db.Context.AddRange(studentProfile,
                 new PaymentAccount { Name = "P", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "t", GatewayAccountRef = "p" });
             await _db.Context.SaveChangesAsync();
             var billing = CreateBillingService();
             var invoice = await billing.CreateInvoiceAsync(new CreateInvoiceRequest
             {
-                ParentProfileId = parentProfile.Id, DepartmentId = WellKnownDepartments.Phonics, Amount = 1000,
+                StudentProfileId = studentProfile.Id, DepartmentId = WellKnownDepartments.Phonics, Amount = 1000,
                 DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(7)),
             });
             await billing.RecordPaymentAsync(invoice.Id, new RecordPaymentRequest { Amount = 1000 });
@@ -3450,21 +3450,21 @@ namespace iucs.ace.tests
         [Fact]
         public async Task RenewSubscription_ReactivatesLapsedSubscription()
         {
-            var parentUser = await _db.SeedUserAsync($"sub-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
+            var studentUser = await _db.SeedUserAsync($"sub-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
             var plan = new PackagePlan { Name = "Monthly", BillingType = BillingType.Subscription, BillingCycle = BillingCycle.Monthly, Price = 2000 };
             // Starting/renewing a subscription now issues its first invoice immediately,
             // which routes through the department's payment account.
             var account = new PaymentAccount { Name = "Phonics", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "simulated", GatewayAccountRef = "ph" };
-            _db.Context.AddRange(parentProfile, plan, account);
+            _db.Context.AddRange(studentProfile, plan, account);
             await _db.Context.SaveChangesAsync();
-            var child = new Child { ParentProfileId = parentProfile.Id, FirstName = "Kid", LastName = "One", IsActive = true };
+            var child = new Child { StudentProfileId = studentProfile.Id, FirstName = "Kid", LastName = "One", IsActive = true };
             _db.Context.Children.Add(child);
             await _db.Context.SaveChangesAsync();
             var billing = CreateBillingService();
             var sub = await billing.CreateSubscriptionAsync(new CreateSubscriptionRequest
             {
-                ParentProfileId = parentProfile.Id, ChildId = child.Id, PackagePlanId = plan.Id,
+                StudentProfileId = studentProfile.Id, ChildId = child.Id, PackagePlanId = plan.Id,
                 StartDate = DateOnly.FromDateTime(DateTime.UtcNow),
             });
             await billing.CancelSubscriptionAsync(sub.Id);
@@ -3476,13 +3476,13 @@ namespace iucs.ace.tests
         [Fact]
         public async Task CreateSubscription_ComputesEndDate_FromPlanValidityDays()
         {
-            var parentUser = await _db.SeedUserAsync($"sub-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
+            var studentUser = await _db.SeedUserAsync($"sub-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
             var plan = new PackagePlan { Name = "10-Session Pack", BillingType = BillingType.SessionBased, BillingCycle = BillingCycle.OneTime, Price = 5000, ValidityDays = 60 };
             var account = new PaymentAccount { Name = "Phonics", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "simulated", GatewayAccountRef = "ph" };
-            _db.Context.AddRange(parentProfile, plan, account);
+            _db.Context.AddRange(studentProfile, plan, account);
             await _db.Context.SaveChangesAsync();
-            var child = new Child { ParentProfileId = parentProfile.Id, FirstName = "Kid", LastName = "One", IsActive = true };
+            var child = new Child { StudentProfileId = studentProfile.Id, FirstName = "Kid", LastName = "One", IsActive = true };
             _db.Context.Children.Add(child);
             await _db.Context.SaveChangesAsync();
             var billing = CreateBillingService();
@@ -3490,7 +3490,7 @@ namespace iucs.ace.tests
 
             var sub = await billing.CreateSubscriptionAsync(new CreateSubscriptionRequest
             {
-                ParentProfileId = parentProfile.Id, ChildId = child.Id, PackagePlanId = plan.Id, StartDate = startDate,
+                StudentProfileId = studentProfile.Id, ChildId = child.Id, PackagePlanId = plan.Id, StartDate = startDate,
             });
 
             Assert.Equal(startDate.AddDays(60), sub.EndDate);
@@ -3499,20 +3499,20 @@ namespace iucs.ace.tests
         [Fact]
         public async Task CreateSubscription_LeavesEndDateNull_WhenPlanHasNoValidityDays()
         {
-            var parentUser = await _db.SeedUserAsync($"sub-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
+            var studentUser = await _db.SeedUserAsync($"sub-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
             var plan = new PackagePlan { Name = "Monthly", BillingType = BillingType.Subscription, BillingCycle = BillingCycle.Monthly, Price = 2000 };
             var account = new PaymentAccount { Name = "Phonics", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "simulated", GatewayAccountRef = "ph" };
-            _db.Context.AddRange(parentProfile, plan, account);
+            _db.Context.AddRange(studentProfile, plan, account);
             await _db.Context.SaveChangesAsync();
-            var child = new Child { ParentProfileId = parentProfile.Id, FirstName = "Kid", LastName = "One", IsActive = true };
+            var child = new Child { StudentProfileId = studentProfile.Id, FirstName = "Kid", LastName = "One", IsActive = true };
             _db.Context.Children.Add(child);
             await _db.Context.SaveChangesAsync();
             var billing = CreateBillingService();
 
             var sub = await billing.CreateSubscriptionAsync(new CreateSubscriptionRequest
             {
-                ParentProfileId = parentProfile.Id, ChildId = child.Id, PackagePlanId = plan.Id,
+                StudentProfileId = studentProfile.Id, ChildId = child.Id, PackagePlanId = plan.Id,
                 StartDate = DateOnly.FromDateTime(DateTime.UtcNow),
             });
 
@@ -3522,19 +3522,19 @@ namespace iucs.ace.tests
         [Fact]
         public async Task RenewSubscription_RecomputesEndDate_InsteadOfLeavingItStale()
         {
-            var parentUser = await _db.SeedUserAsync($"sub-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
+            var studentUser = await _db.SeedUserAsync($"sub-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
             var plan = new PackagePlan { Name = "10-Session Pack", BillingType = BillingType.SessionBased, BillingCycle = BillingCycle.OneTime, Price = 5000, ValidityDays = 30 };
             var account = new PaymentAccount { Name = "Phonics", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "simulated", GatewayAccountRef = "ph" };
-            _db.Context.AddRange(parentProfile, plan, account);
+            _db.Context.AddRange(studentProfile, plan, account);
             await _db.Context.SaveChangesAsync();
-            var child = new Child { ParentProfileId = parentProfile.Id, FirstName = "Kid", LastName = "One", IsActive = true };
+            var child = new Child { StudentProfileId = studentProfile.Id, FirstName = "Kid", LastName = "One", IsActive = true };
             _db.Context.Children.Add(child);
             await _db.Context.SaveChangesAsync();
             var billing = CreateBillingService();
             var sub = await billing.CreateSubscriptionAsync(new CreateSubscriptionRequest
             {
-                ParentProfileId = parentProfile.Id, ChildId = child.Id, PackagePlanId = plan.Id,
+                StudentProfileId = studentProfile.Id, ChildId = child.Id, PackagePlanId = plan.Id,
                 StartDate = DateOnly.FromDateTime(DateTime.UtcNow),
             });
             await billing.CancelSubscriptionAsync(sub.Id);
@@ -3557,19 +3557,19 @@ namespace iucs.ace.tests
             // new-to-this-feature FROM-state (set by BillingBackgroundService's validity-days
             // sweep, never by an explicit cancel action) that deserves its own direct check
             // rather than trusting it behaves the same as the already-tested Cancelled path.
-            var parentUser = await _db.SeedUserAsync($"sub-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
+            var studentUser = await _db.SeedUserAsync($"sub-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
             var plan = new PackagePlan { Name = "10-Session Pack", BillingType = BillingType.SessionBased, BillingCycle = BillingCycle.OneTime, Price = 5000, ValidityDays = 30 };
             var account = new PaymentAccount { Name = "Phonics", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "simulated", GatewayAccountRef = "ph" };
-            _db.Context.AddRange(parentProfile, plan, account);
+            _db.Context.AddRange(studentProfile, plan, account);
             await _db.Context.SaveChangesAsync();
-            var child = new Child { ParentProfileId = parentProfile.Id, FirstName = "Kid", LastName = "One", IsActive = true };
+            var child = new Child { StudentProfileId = studentProfile.Id, FirstName = "Kid", LastName = "One", IsActive = true };
             _db.Context.Children.Add(child);
             await _db.Context.SaveChangesAsync();
             var billing = CreateBillingService();
             var sub = await billing.CreateSubscriptionAsync(new CreateSubscriptionRequest
             {
-                ParentProfileId = parentProfile.Id, ChildId = child.Id, PackagePlanId = plan.Id,
+                StudentProfileId = studentProfile.Id, ChildId = child.Id, PackagePlanId = plan.Id,
                 StartDate = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-40),
             });
             // Simulate exactly what BillingBackgroundService's expiry sweep does to a lapsed
@@ -3594,19 +3594,19 @@ namespace iucs.ace.tests
             // Status == Active -- confirms Expired (like Cancelled) correctly does NOT count
             // as still occupying that slot, so a family can re-subscribe to the same plan
             // after their previous pack lapsed.
-            var parentUser = await _db.SeedUserAsync($"sub-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
+            var studentUser = await _db.SeedUserAsync($"sub-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
             var plan = new PackagePlan { Name = "10-Session Pack", BillingType = BillingType.SessionBased, BillingCycle = BillingCycle.OneTime, Price = 5000, ValidityDays = 30 };
             var account = new PaymentAccount { Name = "Phonics", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "simulated", GatewayAccountRef = "ph" };
-            _db.Context.AddRange(parentProfile, plan, account);
+            _db.Context.AddRange(studentProfile, plan, account);
             await _db.Context.SaveChangesAsync();
-            var child = new Child { ParentProfileId = parentProfile.Id, FirstName = "Kid", LastName = "One", IsActive = true };
+            var child = new Child { StudentProfileId = studentProfile.Id, FirstName = "Kid", LastName = "One", IsActive = true };
             _db.Context.Children.Add(child);
             await _db.Context.SaveChangesAsync();
             var billing = CreateBillingService();
             var firstSub = await billing.CreateSubscriptionAsync(new CreateSubscriptionRequest
             {
-                ParentProfileId = parentProfile.Id, ChildId = child.Id, PackagePlanId = plan.Id,
+                StudentProfileId = studentProfile.Id, ChildId = child.Id, PackagePlanId = plan.Id,
                 StartDate = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-40),
             });
             var trackedFirst = await _db.Context.Subscriptions.FirstAsync(s => s.Id == firstSub.Id);
@@ -3616,7 +3616,7 @@ namespace iucs.ace.tests
 
             var secondSub = await billing.CreateSubscriptionAsync(new CreateSubscriptionRequest
             {
-                ParentProfileId = parentProfile.Id, ChildId = child.Id, PackagePlanId = plan.Id,
+                StudentProfileId = studentProfile.Id, ChildId = child.Id, PackagePlanId = plan.Id,
                 StartDate = DateOnly.FromDateTime(DateTime.UtcNow),
             });
 
@@ -3627,19 +3627,19 @@ namespace iucs.ace.tests
         [Fact]
         public async Task CancelSubscription_CancelsItsStillOpenInvoice_ButLeavesAPaidOneAlone()
         {
-            var parentUser = await _db.SeedUserAsync($"sub-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
+            var studentUser = await _db.SeedUserAsync($"sub-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
             var plan = new PackagePlan { Name = "Monthly", BillingType = BillingType.Subscription, BillingCycle = BillingCycle.Monthly, Price = 2000 };
             var account = new PaymentAccount { Name = "Phonics", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "simulated", GatewayAccountRef = "ph" };
-            _db.Context.AddRange(parentProfile, plan, account);
+            _db.Context.AddRange(studentProfile, plan, account);
             await _db.Context.SaveChangesAsync();
-            var child = new Child { ParentProfileId = parentProfile.Id, FirstName = "Kid", LastName = "One", IsActive = true };
+            var child = new Child { StudentProfileId = studentProfile.Id, FirstName = "Kid", LastName = "One", IsActive = true };
             _db.Context.Children.Add(child);
             await _db.Context.SaveChangesAsync();
             var billing = CreateBillingService();
             var sub = await billing.CreateSubscriptionAsync(new CreateSubscriptionRequest
             {
-                ParentProfileId = parentProfile.Id, ChildId = child.Id, PackagePlanId = plan.Id,
+                StudentProfileId = studentProfile.Id, ChildId = child.Id, PackagePlanId = plan.Id,
                 StartDate = DateOnly.FromDateTime(DateTime.UtcNow),
             });
 
@@ -3650,7 +3650,7 @@ namespace iucs.ace.tests
             await billing.RecordPaymentAsync(firstInvoice.Id, new RecordPaymentRequest { Amount = firstInvoice.Amount });
             var secondInvoice = await billing.CreateInvoiceAsync(new CreateInvoiceRequest
             {
-                ParentProfileId = parentProfile.Id,
+                StudentProfileId = studentProfile.Id,
                 ChildId = child.Id,
                 SubscriptionId = sub.Id,
                 DepartmentId = WellKnownDepartments.Phonics,
@@ -3827,13 +3827,13 @@ namespace iucs.ace.tests
 
         private async Task<(User ParentUser, Child Child)> SeedParentWithChildAsync()
         {
-            var parentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var profile = new ParentProfile { UserId = parentUser.Id };
-            var child = new Child { ParentProfile = profile, FirstName = "Aarav", LastName = "Sharma" };
+            var studentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var profile = new StudentProfile { UserId = studentUser.Id };
+            var child = new Child { StudentProfile = profile, FirstName = "Aarav", LastName = "Sharma" };
             _db.Context.AddRange(profile, child);
             await _db.Context.SaveChangesAsync();
             _db.Context.ChangeTracker.Clear();
-            return (parentUser, child);
+            return (studentUser, child);
         }
 
         private static SaveChildSchedulePreferenceRequest ValidPreference() => new()
@@ -3850,14 +3850,14 @@ namespace iucs.ace.tests
         [Fact]
         public async Task SchedulePreference_ParentSavesForExistingChild_NoDuplicateChild_AndStaffSeesIt()
         {
-            var (parentUser, child) = await SeedParentWithChildAsync();
+            var (studentUser, child) = await SeedParentWithChildAsync();
             var service = CreateSchedulePreferenceService();
 
-            var before = await service.GetForParentAsync(parentUser.Id, child.Id);
+            var before = await service.GetForParentAsync(studentUser.Id, child.Id);
             Assert.False(before.HasSubmitted);
             Assert.Equal("Aarav Sharma", before.ChildName); // pre-filled from the existing child
 
-            var saved = await service.SaveForParentAsync(parentUser.Id, child.Id, ValidPreference());
+            var saved = await service.SaveForParentAsync(studentUser.Id, child.Id, ValidPreference());
 
             Assert.True(saved.HasSubmitted);
             Assert.Equal(["Mon", "Thu"], saved.PreferredDays); // stored in week order
@@ -3872,7 +3872,7 @@ namespace iucs.ace.tests
             // Saving again updates in place.
             var again = ValidPreference();
             again.DaysPerWeek = 1; again.PreferredDays = ["Fri"]; again.DayTimes = new() { ["Fri"] = "17:00" };
-            await service.SaveForParentAsync(parentUser.Id, child.Id, again);
+            await service.SaveForParentAsync(studentUser.Id, child.Id, again);
             Assert.Equal(1, await _db.Context.ChildSchedulePreferences.CountAsync());
 
             // Staff students directory carries it.
@@ -3884,18 +3884,18 @@ namespace iucs.ace.tests
         public async Task SchedulePreference_KeepsTheZoneTheParentChoseIn_DefaultingToTheirAccountZone()
         {
             // Reported live: a Melbourne parent's "6:00 PM" was read as 6:00 PM India time.
-            var (parentUser, child) = await SeedParentWithChildAsync();
+            var (studentUser, child) = await SeedParentWithChildAsync();
             var service = CreateSchedulePreferenceService();
 
             var chosen = ValidPreference();
             chosen.TimeZoneId = "Australia/Melbourne";
-            Assert.Equal("Australia/Melbourne", (await service.SaveForParentAsync(parentUser.Id, child.Id, chosen)).TimeZoneId);
+            Assert.Equal("Australia/Melbourne", (await service.SaveForParentAsync(studentUser.Id, child.Id, chosen)).TimeZoneId);
 
             // No (or an unknown) zone sent: the parent account's own zone is used.
             var unknown = ValidPreference();
             unknown.TimeZoneId = "Not/AZone";
-            var saved = await service.SaveForParentAsync(parentUser.Id, child.Id, unknown);
-            var accountZone = await _db.Context.Users.Where(u => u.Id == parentUser.Id).Select(u => u.TimeZoneId).FirstAsync();
+            var saved = await service.SaveForParentAsync(studentUser.Id, child.Id, unknown);
+            var accountZone = await _db.Context.Users.Where(u => u.Id == studentUser.Id).Select(u => u.TimeZoneId).FirstAsync();
             Assert.Equal(accountZone, saved.TimeZoneId);
 
             var student = (await CreateEnrollmentService().ListAllStudentsAsync()).Single();
@@ -3905,40 +3905,40 @@ namespace iucs.ace.tests
         [Fact]
         public async Task SchedulePreference_GroupBatch_AcceptsTwoDistinctSlotsPerDay()
         {
-            var (parentUser, child) = await SeedParentWithChildAsync();
+            var (studentUser, child) = await SeedParentWithChildAsync();
             var service = CreateSchedulePreferenceService();
 
             var group = ValidPreference();
             group.DayTimes = new() { ["Mon"] = "16:00,18:00", ["Thu"] = "17:00,20:00" };
-            var saved = await service.SaveForParentAsync(parentUser.Id, child.Id, group);
+            var saved = await service.SaveForParentAsync(studentUser.Id, child.Id, group);
             Assert.Equal("16:00,18:00", saved.DayTimes["Mon"]);
 
             var sameSlotTwice = ValidPreference();
             sameSlotTwice.DayTimes = new() { ["Mon"] = "16:00,16:00", ["Thu"] = "17:00,20:00" };
-            await Assert.ThrowsAsync<DomainValidationException>(() => service.SaveForParentAsync(parentUser.Id, child.Id, sameSlotTwice));
+            await Assert.ThrowsAsync<DomainValidationException>(() => service.SaveForParentAsync(studentUser.Id, child.Id, sameSlotTwice));
 
             var threeSlots = ValidPreference();
             threeSlots.DayTimes = new() { ["Mon"] = "16:00,17:00,18:00", ["Thu"] = "17:00,20:00" };
-            await Assert.ThrowsAsync<DomainValidationException>(() => service.SaveForParentAsync(parentUser.Id, child.Id, threeSlots));
+            await Assert.ThrowsAsync<DomainValidationException>(() => service.SaveForParentAsync(studentUser.Id, child.Id, threeSlots));
         }
 
         [Fact]
         public async Task SchedulePreference_RejectsAnotherFamiliesChild_AndBadSchedules()
         {
-            var (parentUser, child) = await SeedParentWithChildAsync();
+            var (studentUser, child) = await SeedParentWithChildAsync();
             var (otherParent, _) = await SeedParentWithChildAsync();
             var service = CreateSchedulePreferenceService();
 
             await Assert.ThrowsAsync<NotFoundException>(() => service.SaveForParentAsync(otherParent.Id, child.Id, ValidPreference()));
 
             var wrongCount = ValidPreference(); wrongCount.DaysPerWeek = 3;
-            await Assert.ThrowsAsync<DomainValidationException>(() => service.SaveForParentAsync(parentUser.Id, child.Id, wrongCount));
+            await Assert.ThrowsAsync<DomainValidationException>(() => service.SaveForParentAsync(studentUser.Id, child.Id, wrongCount));
 
             var missingTime = ValidPreference(); missingTime.DayTimes.Remove("Thu");
-            await Assert.ThrowsAsync<DomainValidationException>(() => service.SaveForParentAsync(parentUser.Id, child.Id, missingTime));
+            await Assert.ThrowsAsync<DomainValidationException>(() => service.SaveForParentAsync(studentUser.Id, child.Id, missingTime));
 
             var pastStart = ValidPreference(); pastStart.PreferredStartDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-10));
-            await Assert.ThrowsAsync<DomainValidationException>(() => service.SaveForParentAsync(parentUser.Id, child.Id, pastStart));
+            await Assert.ThrowsAsync<DomainValidationException>(() => service.SaveForParentAsync(studentUser.Id, child.Id, pastStart));
         }
 
         [Fact]
@@ -4089,9 +4089,9 @@ namespace iucs.ace.tests
 
             // A core-team RM + a parent with an actively enrolled child in the teacher's batch
             await _db.SeedUserAsync($"rm-{Guid.NewGuid():N}@test.com", "x", UserRole.SubAdmin);
-            var parentUser = await _db.SeedUserAsync($"lp-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            var child = new Child { ParentProfile = parentProfile, FirstName = "Kid", LastName = "L", IsActive = true };
+            var studentUser = await _db.SeedUserAsync($"lp-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            var child = new Child { StudentProfile = studentProfile, FirstName = "Kid", LastName = "L", IsActive = true };
             // "Affected" parents = families whose class the leave actually cancels, so the
             // leave window covers one of this batch's classes.
             var covered = new ClassSession
@@ -4100,7 +4100,7 @@ namespace iucs.ace.tests
                 ScheduledStartAtUtc = DateTime.UtcNow.AddDays(12).AddHours(1),
                 ScheduledEndAtUtc = DateTime.UtcNow.AddDays(12).AddHours(2),
             };
-            _db.Context.AddRange(parentProfile, child, covered,
+            _db.Context.AddRange(studentProfile, child, covered,
                 new BatchEnrollment { BatchId = batch.Id, Child = child, Status = EnrollmentStatus.Active });
             await _db.Context.SaveChangesAsync();
 
@@ -4125,7 +4125,7 @@ namespace iucs.ace.tests
             Assert.Contains(_emailSender.Sent, m => m.Subject.StartsWith("Teacher on leave"));
             // Client feedback (later): the parent email names the specific cancelled class(es) so
             // it isn't confused with the earlier 1-hour reminder, not just a vague leave window.
-            var parentMail = Assert.Single(_emailSender.Sent, m => m.To == parentUser.Email);
+            var parentMail = Assert.Single(_emailSender.Sent, m => m.To == studentUser.Email);
             Assert.StartsWith("Class cancelled", parentMail.Subject);
             Assert.Contains(batch.Name, parentMail.Body);
         }
@@ -4401,17 +4401,21 @@ namespace iucs.ace.tests
         }
 
         [Fact]
-        public async Task Login_ParentCanSignInWithMobileNumber_InAnyFormat()
+        public async Task Login_ByMobileNumber_NoLongerWorks_AStudentSignsInWithTheirIssuedLoginKey()
         {
-            var parent = await _db.SeedUserAsync(ParentLogin.PlaceholderEmail("9876543210"), _hasher.Hash("4821"), UserRole.Parent);
-            parent.Phone = "+91 98765 43210";
+            // Phone login was retired with the Parent role: once several students can share one
+            // guardian phone, a number no longer identifies a single account (see AuthService.
+            // FindLoginUserAsync). A student signs in with the exact key credentials delivery sent.
+            var loginKey = StudentLogin.GenerateLoginKey();
+            var student = await _db.SeedUserAsync(loginKey, _hasher.Hash("4821"), UserRole.Student);
+            student.Phone = "+91 98765 43210";
             await _db.Context.SaveChangesAsync();
 
-            var response = await CreateAuthService().LoginAsync(new LoginRequest { Email = "09876-543210", Pin = "4821" });
-            Assert.Equal(parent.Id, response.User.Id);
-
             await Assert.ThrowsAsync<UnauthorizedException>(() =>
-                CreateAuthService().LoginAsync(new LoginRequest { Email = "9876543210", Pin = "0000" }));
+                CreateAuthService().LoginAsync(new LoginRequest { Email = "9876543210", Pin = "4821" }));
+
+            var response = await CreateAuthService().LoginAsync(new LoginRequest { Email = loginKey, Pin = "4821" });
+            Assert.Equal(student.Id, response.User.Id);
         }
 
         [Fact]
@@ -4419,8 +4423,8 @@ namespace iucs.ace.tests
         {
             var staff = await _db.SeedUserAsync("staff@test.com", _hasher.Hash("4821"), UserRole.Teacher);
             staff.Phone = "9000000001";
-            var a = await _db.SeedUserAsync("a@test.com", _hasher.Hash("4821"), UserRole.Parent);
-            var b = await _db.SeedUserAsync("b@test.com", _hasher.Hash("4821"), UserRole.Parent);
+            var a = await _db.SeedUserAsync("a@test.com", _hasher.Hash("4821"), UserRole.Student);
+            var b = await _db.SeedUserAsync("b@test.com", _hasher.Hash("4821"), UserRole.Student);
             a.Phone = "9000000002";
             b.Phone = "+91 9000000002";
             await _db.Context.SaveChangesAsync();
@@ -4505,59 +4509,125 @@ namespace iucs.ace.tests
         }
 
         [Fact]
-        public async Task EnrollmentForm_SubmittedTwiceForTheSameChild_ApprovingBothKeepsOneChild()
+        public async Task EnrollmentForm_ApprovingItCreatesTheStudentsOwnLogin()
         {
-            // Reported live: a family showed "Elaahi" three times after repeat submissions were approved.
-            var parentUser = await _db.SeedUserAsync($"dup-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var profile = new ParentProfile { UserId = parentUser.Id };
-            _db.Context.ParentProfiles.Add(profile);
-            await _db.Context.SaveChangesAsync();
-
+            // Public, unauthenticated submission — no account exists for this family yet.
             var enrollment = CreateEnrollmentService();
             const string answers = "{\"childName\":\"Elaahi Shah\",\"dob\":\"2019-05-01\",\"grade\":\"2\",\"courseInterest\":\"c\"}";
-            var first = await enrollment.SubmitAsync(parentUser.Id, new SubmitEnrollmentFormRequest { FormDataJson = answers });
-            await enrollment.ReviewAsync(first.Id, new ReviewEnrollmentFormRequest { Approve = true, ChildDateOfBirth = new DateOnly(2019, 5, 1) });
-            var second = await enrollment.SubmitAsync(parentUser.Id, new SubmitEnrollmentFormRequest { FormDataJson = answers.Replace("Elaahi Shah", "elaahi shah ") });
-            var approved = await enrollment.ReviewAsync(second.Id, new ReviewEnrollmentFormRequest { Approve = true, ChildDateOfBirth = new DateOnly(2019, 5, 1) });
+            var submitted = await enrollment.SubmitAsync(new SubmitEnrollmentFormRequest
+            {
+                FormDataJson = answers, GuardianName = "Rahul Shah", GuardianEmail = "rahul@test.com", GuardianPhone = "9876500000",
+            });
+            Assert.Null(submitted.StudentProfileId);
 
-            var children = await _db.Context.Children.Where(c => c.ParentProfileId == profile.Id).ToListAsync();
-            var child = Assert.Single(children);
+            var approved = await enrollment.ReviewAsync(submitted.Id, new ReviewEnrollmentFormRequest { Approve = true, ChildDateOfBirth = new DateOnly(2019, 5, 1) });
+
+            Assert.NotNull(approved.StudentProfileId);
+            var profile = await _db.Context.StudentProfiles.AsNoTracking().SingleAsync(p => p.Id == approved.StudentProfileId);
+            var studentUser = await _db.Context.Users.AsNoTracking().SingleAsync(u => u.Id == profile.UserId);
+            Assert.Equal(UserRole.Student, studentUser.Role);
+            Assert.True(ParentLogin.IsPlaceholderEmail(studentUser.Email));
+            Assert.Equal("Elaahi", studentUser.FirstName);
+            Assert.Equal(("Rahul Shah", "rahul@test.com", "9876500000"), (profile.GuardianName, profile.GuardianEmail, profile.GuardianPhone));
+
+            var child = Assert.Single(await _db.Context.Children.Where(c => c.StudentProfileId == profile.Id).ToListAsync());
             Assert.Equal(child.Id, approved.ChildId);
         }
 
-        [Fact]
-        public async Task EnrollmentForm_ForAnExistingChild_EditsInPlace_AndApprovalNeverCreatesASecondChild()
+        [Theory]
+        [InlineData(CredentialChannel.WhatsApp)]
+        [InlineData(CredentialChannel.Email)]
+        public async Task EnrollmentForm_ApprovingSendsAStudentIdAndPin_ThatSignIn(CredentialChannel channel)
         {
-            // Client: counselor-created students' families shared their preferred schedule over
-            // WhatsApp; they now fill it in on the portal against the child that already exists.
-            var parentUser = await _db.SeedUserAsync($"pref-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var profile = new ParentProfile { UserId = parentUser.Id, EnrollmentFormCompleted = true };
-            _db.Context.ParentProfiles.Add(profile);
+            _db.Context.Integrations.AddRange(
+                new Integration { Key = "email", Name = "Email", IsEnabled = true },
+                new Integration { Key = "whatsapp", Name = "WhatsApp", IsEnabled = true });
             await _db.Context.SaveChangesAsync();
-            var child = new Child { ParentProfileId = profile.Id, FirstName = "Dhiya", LastName = "B" };
-            _db.Context.Children.Add(child);
-            await _db.Context.SaveChangesAsync();
-
             var enrollment = CreateEnrollmentService();
-            string Answers(string days) =>
-                $"{{\"childName\":\"Dhiya B\",\"dob\":\"2020-01-01\",\"grade\":\"1\",\"courseInterest\":\"c\",\"preferredDays\":[{days}],\"startDate\":\"2026-11-01\"}}";
-            var first = await enrollment.SubmitAsync(parentUser.Id, new SubmitEnrollmentFormRequest { FormDataJson = Answers("\"Mon\""), ChildId = child.Id });
-            var second = await enrollment.SubmitAsync(parentUser.Id, new SubmitEnrollmentFormRequest { FormDataJson = Answers("\"Tue\""), ChildId = child.Id });
-            Assert.Equal(first.Id, second.Id);
-            Assert.Equal(child.Id, second.ChildId);
-            Assert.Contains("Tue", second.FormDataJson);
+            const string answers = "{\"childName\":\"Asha R\",\"dob\":\"2019-05-01\",\"grade\":\"2\",\"courseInterest\":\"c\"}";
+            var submitted = await enrollment.SubmitAsync(new SubmitEnrollmentFormRequest
+            {
+                FormDataJson = answers, GuardianName = "Ravi R", GuardianEmail = "typo@test.com", GuardianPhone = "9876500001",
+            });
+            // Staff correct the address before approving: the login must go to the corrected one.
+            await enrollment.UpdateFormDataAsync(submitted.Id, new UpdateEnrollmentFormRequest { FormDataJson = answers, GuardianEmail = "ravi@test.com" });
 
-            // Another family's child can't be targeted.
-            var otherParent = await _db.SeedUserAsync($"pref-other-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            _db.Context.ParentProfiles.Add(new ParentProfile { UserId = otherParent.Id });
+            var approved = await enrollment.ReviewAsync(submitted.Id, new ReviewEnrollmentFormRequest
+            {
+                Approve = true, ChildDateOfBirth = new DateOnly(2019, 5, 1), CredentialChannel = channel,
+            });
+
+            Assert.True(approved.CredentialsSent, approved.CredentialsError);
+            var (to, body) = channel == CredentialChannel.WhatsApp
+                ? _whatsAppSender.Sent.Select(m => (m.To, m.Message)).Single()
+                : _emailSender.Sent.Select(m => (m.To, m.Body)).Single();
+            Assert.Equal(channel == CredentialChannel.WhatsApp ? "9876500001" : "ravi@test.com", to);
+            Assert.Contains(approved.StudentLoginId!, body);
+            Assert.DoesNotContain(ParentLogin.NoEmailDomain, body);
+
+            var listed = (await enrollment.ListAllStudentsAsync()).Single();
+            Assert.Equal(approved.StudentLoginId, listed.LoginId);
+            var pin = await CreateUserService().RevealPinAsync(listed.StudentUserId);
+            Assert.Contains(pin, body);
+            var login = await CreateAuthService().LoginAsync(new LoginRequest { Email = approved.StudentLoginId!.ToUpperInvariant(), Pin = pin });
+            Assert.Equal(listed.StudentUserId, login.User.Id);
+        }
+
+        [Fact]
+        public async Task EnrollmentForm_ApprovalStands_AndSaysWhy_WhenTheLoginCannotBeSent()
+        {
+            var enrollment = CreateEnrollmentService();
+            var submitted = await enrollment.SubmitAsync(new SubmitEnrollmentFormRequest
+            {
+                FormDataJson = "{\"childName\":\"Asha R\",\"dob\":\"2019-05-01\",\"grade\":\"2\",\"courseInterest\":\"c\"}",
+                GuardianName = "Ravi R", GuardianPhone = "9876500001",
+            });
+
+            var approved = await enrollment.ReviewAsync(submitted.Id, new ReviewEnrollmentFormRequest
+            {
+                Approve = true, ChildDateOfBirth = new DateOnly(2019, 5, 1), CredentialChannel = CredentialChannel.WhatsApp,
+            });
+
+            Assert.Equal(EnrollmentFormStatus.Approved, approved.Status);
+            Assert.False(approved.CredentialsSent);
+            Assert.Contains("turned off", approved.CredentialsError);
+            Assert.NotNull(approved.StudentLoginId);
+        }
+
+        [Fact]
+        public async Task Notifications_ForAStudent_GoToTheGuardiansEmail()
+        {
+            var student = await _db.SeedUserAsync(StudentLogin.GenerateLoginKey(), "x", UserRole.Student);
+            var profile = await _db.Context.StudentProfiles.SingleOrDefaultAsync(p => p.UserId == student.Id);
+            if (profile is null) _db.Context.StudentProfiles.Add(profile = new StudentProfile { UserId = student.Id });
+            profile.GuardianEmail = "guardian@test.com";
             await _db.Context.SaveChangesAsync();
-            await Assert.ThrowsAsync<NotFoundException>(() =>
-                enrollment.SubmitAsync(otherParent.Id, new SubmitEnrollmentFormRequest { FormDataJson = Answers("\"Mon\""), ChildId = child.Id }));
 
-            // Approved without a date of birth: no new child, the existing one is used.
-            var approved = await enrollment.ReviewAsync(second.Id, new ReviewEnrollmentFormRequest { Approve = true });
+            await _notifications.SendEmailAsync(student.Id, student.Email, NotificationType.General, "Class moved", "<p>Hi</p>");
+
+            Assert.Equal("guardian@test.com", Assert.Single(_emailSender.Sent).To);
+        }
+
+        [Fact]
+        public async Task EnrollmentForm_ResubmittingByIdApprovesOntoTheSameAccount()
+        {
+            // Rejected, then corrected and resubmitted by the form's own id (no login exists to
+            // check ownership against pre-approval) -- still one account, one child.
+            var enrollment = CreateEnrollmentService();
+            const string answers = "{\"childName\":\"Dhiya B\",\"dob\":\"2020-01-01\",\"grade\":\"1\",\"courseInterest\":\"c\"}";
+            var request = new SubmitEnrollmentFormRequest { FormDataJson = answers, GuardianName = "Priya B", GuardianEmail = "priya@test.com" };
+            var submitted = await enrollment.SubmitAsync(request);
+            await enrollment.ReviewAsync(submitted.Id, new ReviewEnrollmentFormRequest { Approve = false });
+
+            var resubmitted = await enrollment.SubmitAsync(new SubmitEnrollmentFormRequest
+            {
+                FormDataJson = request.FormDataJson, GuardianName = request.GuardianName, GuardianEmail = request.GuardianEmail, FormId = submitted.Id,
+            });
+            Assert.Equal(submitted.Id, resubmitted.Id);
+
+            var approved = await enrollment.ReviewAsync(resubmitted.Id, new ReviewEnrollmentFormRequest { Approve = true, ChildDateOfBirth = new DateOnly(2020, 1, 1) });
             Assert.Equal("Approved", approved.Status.ToString());
-            Assert.Equal(1, await _db.Context.Children.CountAsync(c => c.ParentProfileId == profile.Id));
+            Assert.Equal(1, await _db.Context.Children.CountAsync(c => c.StudentProfileId == approved.StudentProfileId));
         }
 
         [Fact]
@@ -4733,11 +4803,11 @@ namespace iucs.ace.tests
                 Email = "Parent@Example.com",
                 FirstName = "Rhea",
                 LastName = "Kapoor",
-                Role = UserRole.Parent,
+                Role = UserRole.Student,
             });
 
             Assert.Equal("parent@example.com", dto.Email);
-            Assert.Single(_db.Context.ParentProfiles);
+            Assert.Single(_db.Context.StudentProfiles);
             var email = Assert.Single(_emailSender.Sent);
             Assert.Contains("PIN", email.Body);
         }
@@ -4914,15 +4984,15 @@ namespace iucs.ace.tests
         public async Task ChangeUserRole_SwapsProfile_WhenNoOperationalHistory()
         {
             var service = CreateUserService();
-            var parentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            _db.Context.ParentProfiles.Add(new ParentProfile { UserId = parentUser.Id });
+            var studentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            _db.Context.StudentProfiles.Add(new StudentProfile { UserId = studentUser.Id });
             await _db.Context.SaveChangesAsync();
 
-            var dto = await service.ChangeRoleAsync(parentUser.Id, UserRole.Teacher);
+            var dto = await service.ChangeRoleAsync(studentUser.Id, UserRole.Teacher);
 
             Assert.Equal(UserRole.Teacher, dto.Role);
-            Assert.False(await _db.Context.ParentProfiles.AnyAsync(p => p.UserId == parentUser.Id));
-            Assert.True(await _db.Context.TeacherProfiles.AnyAsync(t => t.UserId == parentUser.Id));
+            Assert.False(await _db.Context.StudentProfiles.AnyAsync(p => p.UserId == studentUser.Id));
+            Assert.True(await _db.Context.TeacherProfiles.AnyAsync(t => t.UserId == studentUser.Id));
         }
 
         [Fact]
@@ -4935,14 +5005,14 @@ namespace iucs.ace.tests
             var teacherUser = await _db.Context.TeacherProfiles.Where(t => t.Id == teacherUserId).Select(t => t.UserId).FirstAsync();
             await Assert.ThrowsAsync<ConflictException>(() => service.ChangeRoleAsync(teacherUser, UserRole.AdmissionTeam));
 
-            var parentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            _db.Context.ParentProfiles.Add(parentProfile);
+            var studentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            _db.Context.StudentProfiles.Add(studentProfile);
             await _db.Context.SaveChangesAsync();
-            _db.Context.Children.Add(new Child { ParentProfileId = parentProfile.Id, FirstName = "Kid", LastName = "Test" });
+            _db.Context.Children.Add(new Child { StudentProfileId = studentProfile.Id, FirstName = "Kid", LastName = "Test" });
             await _db.Context.SaveChangesAsync();
 
-            await Assert.ThrowsAsync<ConflictException>(() => service.ChangeRoleAsync(parentUser.Id, UserRole.Teacher));
+            await Assert.ThrowsAsync<ConflictException>(() => service.ChangeRoleAsync(studentUser.Id, UserRole.Teacher));
         }
 
         [Fact]
@@ -4950,20 +5020,20 @@ namespace iucs.ace.tests
         {
             var service = CreateUserService();
             var admin = await _db.SeedUserAsync($"admin-{Guid.NewGuid():N}@test.com", "x", UserRole.Admin);
-            var parentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            _db.Context.ParentProfiles.Add(new ParentProfile { UserId = parentUser.Id });
+            var studentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            _db.Context.StudentProfiles.Add(new StudentProfile { UserId = studentUser.Id });
             await _db.Context.SaveChangesAsync();
 
             await Assert.ThrowsAsync<DomainValidationException>(() => service.ChangeRoleAsync(admin.Id, UserRole.Teacher));
-            await Assert.ThrowsAsync<DomainValidationException>(() => service.ChangeRoleAsync(parentUser.Id, UserRole.Admin));
+            await Assert.ThrowsAsync<DomainValidationException>(() => service.ChangeRoleAsync(studentUser.Id, UserRole.Admin));
         }
 
         [Fact]
         public async Task ParentSchedule_IncludesDemoSession_ForLeadWithNoEnrolledChildYet()
         {
             var parentEmail = $"lead-{Guid.NewGuid():N}@test.com";
-            var parentUser = await _db.SeedUserAsync(parentEmail, "x", UserRole.Parent);
-            _db.Context.ParentProfiles.Add(new ParentProfile { UserId = parentUser.Id });
+            var studentUser = await _db.SeedUserAsync(parentEmail, "x", UserRole.Student);
+            _db.Context.StudentProfiles.Add(new StudentProfile { UserId = studentUser.Id });
 
             var teacherUser = await _db.SeedUserAsync($"t-{Guid.NewGuid():N}@test.com", "x", UserRole.Teacher);
             var teacher = new TeacherProfile { UserId = teacherUser.Id };
@@ -4992,7 +5062,7 @@ namespace iucs.ace.tests
 
             var service = new ParentPortalService(_db.UnitOfWork);
             var schedule = await service.GetScheduleAsync(
-                parentUser.Id, demoStart.AddDays(-1), demoStart.AddDays(2));
+                studentUser.Id, demoStart.AddDays(-1), demoStart.AddDays(2));
 
             var found = Assert.Single(schedule);
             Assert.Equal(demoSession.Id, found.Id);
@@ -5055,7 +5125,7 @@ namespace iucs.ace.tests
         }
 
         [Fact]
-        public async Task ManualAdmission_ForNoEmailParent_CreatesPhoneLogin_InvoiceAndLink_ThenEnrollsOnFullPayment()
+        public async Task ManualAdmission_ForNoEmailParent_CreatesLoginKey_InvoiceAndLink_ThenEnrollsOnFullPayment()
         {
             var teacherUser = await _db.SeedUserAsync($"t-{Guid.NewGuid():N}@test.com", "x", UserRole.Teacher);
             var teacher = new TeacherProfile { UserId = teacherUser.Id };
@@ -5082,7 +5152,9 @@ namespace iucs.ace.tests
                 PackagePlanId = plan.Id,
             });
 
-            Assert.Equal("9876543210", result.LoginId);
+            // Phone login is retired: the login handed to the counsellor is the account's actual
+            // (synthetic) key, not the phone number.
+            Assert.DoesNotContain("@", result.LoginId); // the short form, which signs in below
             Assert.Matches(@"^\d{4}$", result.TemporaryPin!);
             Assert.Equal(2000, result.AmountDue);
             Assert.NotNull(result.PaymentLinkUrl);
@@ -5090,9 +5162,9 @@ namespace iucs.ace.tests
             Assert.Contains(result.TemporaryPin!, result.WhatsAppMessage);
             Assert.Equal(ConversionStatus.PaymentPending, result.Booking.ConversionStatus);
 
-            // The parent signs in with their mobile number and the PIN from the WhatsApp message.
-            var login = await CreateAuthService().LoginAsync(new LoginRequest { Email = "98765 43210", Pin = result.TemporaryPin! });
-            Assert.Equal(result.ParentUserId, login.User.Id);
+            // The parent signs in with the exact login key (sent on WhatsApp) and the PIN.
+            var login = await CreateAuthService().LoginAsync(new LoginRequest { Email = result.LoginId, Pin = result.TemporaryPin! });
+            Assert.Equal(result.StudentUserId, login.User.Id);
             var child = await _db.Context.Children.SingleAsync(c => c.Id == result.ChildId);
             Assert.True(child.IsActive);
 
@@ -5370,9 +5442,9 @@ namespace iucs.ace.tests
             Assert.Contains(invoiceId, await AdmissionInvoices.ExemptFromOverdueHandlingAsync(_db.UnitOfWork));
 
             // ...and handled normally once one is.
-            var parentProfileId = (await _db.Context.Invoices.SingleAsync(i => i.Id == invoiceId)).ParentProfileId;
+            var parentProfileId = (await _db.Context.Invoices.SingleAsync(i => i.Id == invoiceId)).StudentProfileId;
             var (batch, _, _) = await SeedBatchWithSessionAsync(totalSessions: 1, includeSession: false);
-            var child = new Child { ParentProfileId = parentProfileId, FirstName = "Om", LastName = "Shah" };
+            var child = new Child { StudentProfileId = parentProfileId, FirstName = "Om", LastName = "Shah" };
             _db.Context.Add(child);
             await _db.Context.SaveChangesAsync();
             _db.Context.Add(new BatchEnrollment { BatchId = batch.Id, ChildId = child.Id });
@@ -5389,7 +5461,7 @@ namespace iucs.ace.tests
             Assert.Contains(invoice.Id, await AdmissionInvoices.ExemptFromOverdueHandlingAsync(_db.UnitOfWork));
 
             var (batch, _, _) = await SeedBatchWithSessionAsync(totalSessions: 1, includeSession: false);
-            var child = new Child { ParentProfileId = invoice.ParentProfileId, FirstName = "Riya", LastName = "K" };
+            var child = new Child { StudentProfileId = invoice.StudentProfileId, FirstName = "Riya", LastName = "K" };
             _db.Context.Add(child);
             await _db.Context.SaveChangesAsync();
             _db.Context.Add(new BatchEnrollment { BatchId = batch.Id, ChildId = child.Id });
@@ -5404,7 +5476,7 @@ namespace iucs.ace.tests
             var (billing, invoice) = await SeedInvoiceAsync(amount: 3000);
             _db.Context.FeeSuspensions.Add(new FeeSuspension
             {
-                ParentProfileId = invoice.ParentProfileId, InvoiceId = invoice.Id,
+                StudentProfileId = invoice.StudentProfileId, InvoiceId = invoice.Id,
                 Status = SuspensionStatus.Active, SuspendedAtUtc = DateTime.UtcNow,
             });
             await _db.Context.SaveChangesAsync();
@@ -5417,7 +5489,7 @@ namespace iucs.ace.tests
 
             var partPaid = await billing.CreateInvoiceAsync(new CreateInvoiceRequest
             {
-                ParentProfileId = invoice.ParentProfileId, DepartmentId = WellKnownDepartments.Phonics, Amount = 3000,
+                StudentProfileId = invoice.StudentProfileId, DepartmentId = WellKnownDepartments.Phonics, Amount = 3000,
                 DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(7)),
             });
             await billing.RecordPaymentAsync(partPaid.Id, new RecordPaymentRequest { Amount = 1000 });
@@ -5572,7 +5644,7 @@ namespace iucs.ace.tests
             Assert.NotEqual(first.Booking.InvoiceId, second.Booking.InvoiceId);
             Assert.Contains("Kavi", second.ShareMessage);
             var invoices = await _db.Context.Invoices.Where(i => i.Id == first.Booking.InvoiceId || i.Id == second.Booking.InvoiceId).ToListAsync();
-            Assert.Equal(differentFamily ? 2 : 1, invoices.Select(i => i.ParentProfileId).Distinct().Count());
+            Assert.Equal(differentFamily ? 2 : 1, invoices.Select(i => i.StudentProfileId).Distinct().Count());
             Assert.All(invoices, i => Assert.NotEqual(InvoiceStatus.Cancelled, i.Status));
             if (!differentFamily) return;
 
@@ -5628,7 +5700,7 @@ namespace iucs.ace.tests
         }
 
         [Fact]
-        public async Task ReadyForEnrollment_ForNoEmailParent_HandsStaffTheNewMobileLoginPin()
+        public async Task ReadyForEnrollment_ForNoEmailParent_HandsStaffTheNewLoginKeyAndPin()
         {
             var teacherUser = await _db.SeedUserAsync($"t-{Guid.NewGuid():N}@test.com", "x", UserRole.Teacher);
             var teacher = new TeacherProfile { UserId = teacherUser.Id };
@@ -5646,9 +5718,11 @@ namespace iucs.ace.tests
                 new UpdateConversionStatusRequest { ConversionStatus = ConversionStatus.ReadyForEnrollment });
 
             Assert.NotNull(moved.IssuedLogin);
-            Assert.Equal("9333333333", moved.IssuedLogin!.LoginId);
-            var login = await CreateAuthService().LoginAsync(new LoginRequest { Email = "9333333333", Pin = moved.IssuedLogin.TemporaryPin });
-            Assert.Equal(UserRole.Parent, login.User.Role);
+            // Phone login is retired: even for a no-email family, the login handed to staff is
+            // the account's actual (synthetic) key, not the phone number.
+            Assert.DoesNotContain("@", moved.IssuedLogin!.LoginId); // the short form, which signs in below
+            var login = await CreateAuthService().LoginAsync(new LoginRequest { Email = moved.IssuedLogin.LoginId, Pin = moved.IssuedLogin.TemporaryPin });
+            Assert.Equal(UserRole.Student, login.User.Role);
             Assert.Contains(moved.IssuedLogin.TemporaryPin, moved.IssuedLogin.WhatsAppMessage);
 
             // Only on the move that created it — a later save never re-shows a PIN.
@@ -5660,13 +5734,16 @@ namespace iucs.ace.tests
         [Fact]
         public async Task ForgotPin_ByMobileForNoEmailParent_AlertsStaffWhoCanResetPins()
         {
+            // Phone login is retired; a student's login key is never deliverable, so Forgot PIN
+            // still can't email them directly — staff reset it and send the new one on WhatsApp.
             var admin = await _db.SeedUserAsync($"adm-{Guid.NewGuid():N}@test.com", "x", UserRole.Admin);
-            var parent = await _db.SeedUserAsync(ParentLogin.PlaceholderEmail("9444444444"), "x", UserRole.Parent);
+            var loginKey = StudentLogin.GenerateLoginKey();
+            var parent = await _db.SeedUserAsync(loginKey, "x", UserRole.Student);
             parent.Phone = "9444444444";
             await _db.Context.SaveChangesAsync();
             _emailSender.Sent.Clear();
 
-            await CreateAuthService().RequestPinResetAsync(new ForgotPinRequest { Email = "+91 94444 44444" });
+            await CreateAuthService().RequestPinResetAsync(new ForgotPinRequest { Email = loginKey });
 
             Assert.Contains(_emailSender.Sent, m => m.To == admin.Email && m.Subject.Contains("PIN reset requested"));
             Assert.DoesNotContain(_emailSender.Sent, m => m.To == parent.Email);
@@ -5689,10 +5766,10 @@ namespace iucs.ace.tests
             };
             var batchA = new Batch { Course = course, TeacherProfile = teacher, Name = "A", Capacity = 5 };
             var batchB = new Batch { Course = course, TeacherProfile = teacher, Name = "B", Capacity = 5 };
-            var parentA = await _db.SeedUserAsync($"pa-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentB = await _db.SeedUserAsync($"pb-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var childA = new Child { ParentProfile = new ParentProfile { UserId = parentA.Id }, FirstName = "A", LastName = "Kid", IsActive = true };
-            var childB = new Child { ParentProfile = new ParentProfile { UserId = parentB.Id }, FirstName = "B", LastName = "Kid", IsActive = true };
+            var parentA = await _db.SeedUserAsync($"pa-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var parentB = await _db.SeedUserAsync($"pb-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var childA = new Child { StudentProfile = new StudentProfile { UserId = parentA.Id }, FirstName = "A", LastName = "Kid", IsActive = true };
+            var childB = new Child { StudentProfile = new StudentProfile { UserId = parentB.Id }, FirstName = "B", LastName = "Kid", IsActive = true };
             var makeUp = new ClassSession
             {
                 Batch = batchA, TeacherProfile = teacher, Status = SessionStatus.CarriedForward,
@@ -5734,11 +5811,13 @@ namespace iucs.ace.tests
                 DurationMinutes = 45, Price = 4000, TotalSessions = 4, DepartmentId = WellKnownDepartments.Phonics,
             };
             var batch = new Batch { Course = course, TeacherProfile = teacher, Name = "B", Capacity = 5 };
-            var parentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            var child = new Child { ParentProfile = parentProfile, FirstName = "Kid", LastName = "One", IsActive = true };
-            var unpaidChild = new Child { ParentProfile = parentProfile, FirstName = "Kid", LastName = "Two", IsActive = true };
-            _db.Context.AddRange(teacher, category, course, batch, parentProfile, child, unpaidChild,
+            var studentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var unpaidStudentUser = await _db.SeedUserAsync($"p2-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            var unpaidStudentProfile = new StudentProfile { UserId = unpaidStudentUser.Id };
+            var child = new Child { StudentProfile = studentProfile, FirstName = "Kid", LastName = "One", IsActive = true };
+            var unpaidChild = new Child { StudentProfile = unpaidStudentProfile, FirstName = "Kid", LastName = "Two", IsActive = true };
+            _db.Context.AddRange(teacher, category, course, batch, studentProfile, unpaidStudentProfile, child, unpaidChild,
                 new PaymentAccount { Name = "P", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "t", GatewayAccountRef = "p" });
             await _db.Context.SaveChangesAsync();
             _db.Context.AddRange(
@@ -5747,11 +5826,11 @@ namespace iucs.ace.tests
             await _db.Context.SaveChangesAsync();
 
             var billing = CreateBillingService();
-            async Task<Guid> Invoice(Guid childId, Guid? courseId, decimal paid)
+            async Task<Guid> Invoice(Guid studentProfileId, Guid childId, Guid? courseId, decimal paid)
             {
                 var dto = await billing.CreateInvoiceAsync(new CreateInvoiceRequest
                 {
-                    ParentProfileId = parentProfile.Id, ChildId = childId, CourseId = courseId,
+                    StudentProfileId = studentProfileId, ChildId = childId, CourseId = courseId,
                     DepartmentId = WellKnownDepartments.Phonics, Amount = 4000,
                     DueDate = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-10),
                 });
@@ -5760,9 +5839,9 @@ namespace iucs.ace.tests
                 await _db.Context.SaveChangesAsync();
                 return dto.Id;
             }
-            var halfPaid = await Invoice(child.Id, course.Id, 2000);
-            var nothingPaid = await Invoice(unpaidChild.Id, course.Id, 0);
-            var noCourse = await Invoice(child.Id, null, 2000);
+            var halfPaid = await Invoice(studentProfile.Id, child.Id, course.Id, 2000);
+            var nothingPaid = await Invoice(unpaidStudentProfile.Id, unpaidChild.Id, course.Id, 0);
+            var noCourse = await Invoice(studentProfile.Id, child.Id, null, 2000);
 
             async Task CompleteClass(int day)
             {
@@ -5791,15 +5870,15 @@ namespace iucs.ace.tests
         {
             // Reported live: staff shared a raw Razorpay link and a new parent paid without ever
             // seeing the Terms & Conditions. A first-time parent's link is now the portal /pay page.
-            var parentUser = await _db.SeedUserAsync($"tf-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var profile = new ParentProfile { UserId = parentUser.Id };
+            var studentUser = await _db.SeedUserAsync($"tf-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var profile = new StudentProfile { UserId = studentUser.Id };
             _db.Context.AddRange(profile,
                 new PaymentAccount { Name = "P", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "t", GatewayAccountRef = "p" });
             await _db.Context.SaveChangesAsync();
             var billing = CreateBillingService();
             var invoice = await billing.CreateInvoiceAsync(new CreateInvoiceRequest
             {
-                ParentProfileId = profile.Id, DepartmentId = WellKnownDepartments.Phonics,
+                StudentProfileId = profile.Id, DepartmentId = WellKnownDepartments.Phonics,
                 Amount = 3000, DueDate = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(7),
             });
             var admission = new AdmissionPaymentService(
@@ -5819,7 +5898,7 @@ namespace iucs.ace.tests
             Assert.StartsWith("https://pay.test/", started.Url);
 
             // Accepted once → from now on the raw gateway link is fine (no Terms page needed).
-            Assert.NotNull((await _db.Context.ParentProfiles.AsNoTracking().SingleAsync(p => p.Id == profile.Id)).TermsAcceptedAtUtc);
+            Assert.NotNull((await _db.Context.StudentProfiles.AsNoTracking().SingleAsync(p => p.Id == profile.Id)).TermsAcceptedAtUtc);
             Assert.Null(await admission.TermsFirstPayLinkAsync(invoice.Id));
 
             // A tampered code is rejected.
@@ -5833,16 +5912,16 @@ namespace iucs.ace.tests
             // Regression: a link made by staff (Payments "Payment link", manual admission) had no
             // pending transaction, so the gateway's "paid" webhook found nothing and the parent's
             // money was never credited to the invoice.
-            var parentUser = await _db.SeedUserAsync($"lnk-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            _db.Context.AddRange(parentProfile,
+            var studentUser = await _db.SeedUserAsync($"lnk-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            _db.Context.AddRange(studentProfile,
                 new PaymentAccount { Name = "Phonics Cash", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "Cash", GatewayAccountRef = "c" },
                 new Integration { Key = "razorpay", Name = "Razorpay", Category = IntegrationCategory.PaymentGateway, IsEnabled = true, ConfigJson = "{}" });
             await _db.Context.SaveChangesAsync();
             var billing = CreateBillingService();
             var invoice = await billing.CreateInvoiceAsync(new CreateInvoiceRequest
             {
-                ParentProfileId = parentProfile.Id, DepartmentId = WellKnownDepartments.Phonics,
+                StudentProfileId = studentProfile.Id, DepartmentId = WellKnownDepartments.Phonics,
                 Amount = 3000, DueDate = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(7),
             });
 
@@ -6194,10 +6273,10 @@ namespace iucs.ace.tests
                 booking.Id, new UpdateConversionStatusRequest { ConversionStatus = ConversionStatus.ReadyForEnrollment });
 
             var user = await _db.Context.Users.AsNoTracking().SingleAsync(u => u.Email == booking.ParentEmail.ToLowerInvariant());
-            Assert.Equal(UserRole.Parent, user.Role);
+            Assert.Equal(UserRole.Student, user.Role);
             Assert.Equal("Rhea", user.FirstName);
             Assert.Equal("Kapoor", user.LastName);
-            Assert.Single(_db.Context.ParentProfiles.Where(p => p.UserId == user.Id));
+            Assert.Single(_db.Context.StudentProfiles.Where(p => p.UserId == user.Id));
 
             var email = Assert.Single(_emailSender.Sent);
             Assert.Contains("PIN", email.Body);
@@ -6218,7 +6297,7 @@ namespace iucs.ace.tests
             var parentEmail = $"existing-{Guid.NewGuid():N}@test.com";
             await CreateUserService().CreateAsync(new CreateUserRequest
             {
-                Email = parentEmail, FirstName = "Existing", LastName = "Parent", Role = UserRole.Parent,
+                Email = parentEmail, FirstName = "Existing", LastName = "Parent", Role = UserRole.Student,
             });
             _emailSender.Sent.Clear();
 
@@ -6911,9 +6990,9 @@ namespace iucs.ace.tests
         [Fact]
         public async Task RecordPayment_MarksInvoicePaid_AndGeneratesReceipt()
         {
-            var parentUser = await _db.SeedUserAsync("p@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            _db.Context.ParentProfiles.Add(parentProfile);
+            var studentUser = await _db.SeedUserAsync("p@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            _db.Context.StudentProfiles.Add(studentProfile);
             _db.Context.PaymentAccounts.Add(new PaymentAccount
             {
                 Name = "Phonics",
@@ -6926,7 +7005,7 @@ namespace iucs.ace.tests
             var billing = CreateBillingService();
             var invoice = await billing.CreateInvoiceAsync(new CreateInvoiceRequest
             {
-                ParentProfileId = parentProfile.Id,
+                StudentProfileId = studentProfile.Id,
                 DepartmentId = WellKnownDepartments.Phonics,
                 Amount = 1000,
                 DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(7)),
@@ -6950,10 +7029,10 @@ namespace iucs.ace.tests
         [Fact]
         public async Task RecordPayment_NotifiesTheParent_WithMethodSpecificTemplate()
         {
-            var cashParentUser = await _db.SeedUserAsync($"cash-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var cashParentProfile = new ParentProfile { UserId = cashParentUser.Id };
-            var cardParentUser = await _db.SeedUserAsync($"card-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var cardParentProfile = new ParentProfile { UserId = cardParentUser.Id };
+            var cashParentUser = await _db.SeedUserAsync($"cash-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var cashParentProfile = new StudentProfile { UserId = cashParentUser.Id };
+            var cardParentUser = await _db.SeedUserAsync($"card-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var cardParentProfile = new StudentProfile { UserId = cardParentUser.Id };
             _db.Context.AddRange(cashParentProfile, cardParentProfile);
             _db.Context.PaymentAccounts.Add(new PaymentAccount
             {
@@ -6964,12 +7043,12 @@ namespace iucs.ace.tests
             var billing = CreateBillingService();
             var cashInvoice = await billing.CreateInvoiceAsync(new CreateInvoiceRequest
             {
-                ParentProfileId = cashParentProfile.Id, DepartmentId = WellKnownDepartments.Phonics,
+                StudentProfileId = cashParentProfile.Id, DepartmentId = WellKnownDepartments.Phonics,
                 Amount = 500, DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(7)),
             });
             var cardInvoice = await billing.CreateInvoiceAsync(new CreateInvoiceRequest
             {
-                ParentProfileId = cardParentProfile.Id, DepartmentId = WellKnownDepartments.Phonics,
+                StudentProfileId = cardParentProfile.Id, DepartmentId = WellKnownDepartments.Phonics,
                 Amount = 700, DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(7)),
             });
             _emailSender.Sent.Clear();
@@ -6984,17 +7063,17 @@ namespace iucs.ace.tests
         [Fact]
         public async Task CreateInvoice_RoutesThroughParentAccountOverride_WhenSet()
         {
-            var parentUser = await _db.SeedUserAsync($"map-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
+            var studentUser = await _db.SeedUserAsync($"map-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
             var phonics = new PaymentAccount { Name = "Phonics", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "t", GatewayAccountRef = "ph" };
             var maths = new PaymentAccount { Name = "Maths", DepartmentId = WellKnownDepartments.Maths, GatewayProvider = "t", GatewayAccountRef = "ma" };
             // Parent is pinned to the Maths account even though the invoice is a Phonics one.
-            var parentProfile = new ParentProfile { UserId = parentUser.Id, PaymentAccount = maths };
-            _db.Context.AddRange(phonics, maths, parentProfile);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id, PaymentAccount = maths };
+            _db.Context.AddRange(phonics, maths, studentProfile);
             await _db.Context.SaveChangesAsync();
 
             var invoice = await CreateBillingService().CreateInvoiceAsync(new CreateInvoiceRequest
             {
-                ParentProfileId = parentProfile.Id,
+                StudentProfileId = studentProfile.Id,
                 DepartmentId = WellKnownDepartments.Phonics,
                 Amount = 500,
                 DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(7)),
@@ -7008,9 +7087,9 @@ namespace iucs.ace.tests
         [Fact]
         public async Task CreatePaymentLink_ReturnsShareableUrl_ForOpenInvoice()
         {
-            var parentUser = await _db.SeedUserAsync("link@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            _db.Context.ParentProfiles.Add(parentProfile);
+            var studentUser = await _db.SeedUserAsync("link@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            _db.Context.StudentProfiles.Add(studentProfile);
             _db.Context.PaymentAccounts.Add(new PaymentAccount
             {
                 Name = "Maths",
@@ -7023,7 +7102,7 @@ namespace iucs.ace.tests
             var billing = CreateBillingService();
             var invoice = await billing.CreateInvoiceAsync(new CreateInvoiceRequest
             {
-                ParentProfileId = parentProfile.Id,
+                StudentProfileId = studentProfile.Id,
                 DepartmentId = WellKnownDepartments.Maths,
                 Amount = 2500,
                 DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(7)),
@@ -7039,9 +7118,9 @@ namespace iucs.ace.tests
         [Fact]
         public async Task ParentPayNow_GatewayCheckout_SettlesViaWebhook_Idempotently()
         {
-            var parentUser = await _db.SeedUserAsync($"paynow-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            _db.Context.ParentProfiles.Add(parentProfile);
+            var studentUser = await _db.SeedUserAsync($"paynow-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            _db.Context.StudentProfiles.Add(studentProfile);
             _db.Context.PaymentAccounts.Add(new PaymentAccount
             {
                 Name = "Phonics",
@@ -7054,7 +7133,7 @@ namespace iucs.ace.tests
             var billing = CreateBillingService();
             var invoice = await billing.CreateInvoiceAsync(new CreateInvoiceRequest
             {
-                ParentProfileId = parentProfile.Id,
+                StudentProfileId = studentProfile.Id,
                 DepartmentId = WellKnownDepartments.Phonics,
                 Amount = 800,
                 DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(7)),
@@ -7062,7 +7141,7 @@ namespace iucs.ace.tests
 
             // Parent initiates checkout: a pending transaction carries the link reference
             var result = await billing.InitiateParentPaymentAsync(
-                parentUser.Id, invoice.Id, new InitiateParentPaymentRequest { MethodKey = "razorpay" });
+                studentUser.Id, invoice.Id, new InitiateParentPaymentRequest { MethodKey = "razorpay" });
 
             Assert.Equal("redirect", result.Mode);
             Assert.NotNull(result.Url);
@@ -7080,7 +7159,7 @@ namespace iucs.ace.tests
 
             // Caught live: this used to only notify Admins -- a parent paying online got nothing
             // from the platform confirming it. Also proves the retry above didn't double-send.
-            Assert.Single(_emailSender.Sent, m => m.To == parentUser.Email && m.Subject.StartsWith("Payment received"));
+            Assert.Single(_emailSender.Sent, m => m.To == studentUser.Email && m.Subject.StartsWith("Payment received"));
             var settled = await _db.Context.PaymentTransactions.SingleAsync(t => t.InvoiceId == invoice.Id);
             Assert.Equal(TransactionStatus.Success, settled.Status);
             Assert.StartsWith("RCP-", settled.ReceiptNumber);
@@ -7093,9 +7172,9 @@ namespace iucs.ace.tests
             // A parallel checkout attempt and a manual cash payment can both be in flight on
             // the same invoice; the gateway's late webhook must never push AmountPaid past
             // Amount just because the transaction it's settling was created for the full price.
-            var parentUser = await _db.SeedUserAsync($"overpay-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            _db.Context.ParentProfiles.Add(parentProfile);
+            var studentUser = await _db.SeedUserAsync($"overpay-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            _db.Context.StudentProfiles.Add(studentProfile);
             _db.Context.PaymentAccounts.Add(new PaymentAccount
             {
                 Name = "Phonics", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "razorpay", GatewayAccountRef = "acc-1",
@@ -7105,13 +7184,13 @@ namespace iucs.ace.tests
             var billing = CreateBillingService();
             var invoice = await billing.CreateInvoiceAsync(new CreateInvoiceRequest
             {
-                ParentProfileId = parentProfile.Id, DepartmentId = WellKnownDepartments.Phonics, Amount = 1000,
+                StudentProfileId = studentProfile.Id, DepartmentId = WellKnownDepartments.Phonics, Amount = 1000,
                 DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(7)),
             });
 
             // Gateway checkout starts for the full amount...
             var checkout = await billing.InitiateParentPaymentAsync(
-                parentUser.Id, invoice.Id, new InitiateParentPaymentRequest { MethodKey = "razorpay" });
+                studentUser.Id, invoice.Id, new InitiateParentPaymentRequest { MethodKey = "razorpay" });
 
             // ...but a cash payment covers part of the balance before the webhook arrives.
             await billing.RecordPaymentAsync(invoice.Id, new RecordPaymentRequest { Amount = 400 });
@@ -7128,9 +7207,9 @@ namespace iucs.ace.tests
         [Fact]
         public async Task ReconcileInvoicePayment_SettlesFromGatewayStatus_WithoutWebhook()
         {
-            var parentUser = await _db.SeedUserAsync($"reconcile-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            _db.Context.ParentProfiles.Add(parentProfile);
+            var studentUser = await _db.SeedUserAsync($"reconcile-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            _db.Context.StudentProfiles.Add(studentProfile);
             _db.Context.PaymentAccounts.Add(new PaymentAccount
             {
                 Name = "Phonics",
@@ -7144,14 +7223,14 @@ namespace iucs.ace.tests
             var billing = CreateBillingService(gateway);
             var invoice = await billing.CreateInvoiceAsync(new CreateInvoiceRequest
             {
-                ParentProfileId = parentProfile.Id,
+                StudentProfileId = studentProfile.Id,
                 DepartmentId = WellKnownDepartments.Phonics,
                 Amount = 950,
                 DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(7)),
             });
 
             var result = await billing.InitiateParentPaymentAsync(
-                parentUser.Id, invoice.Id, new InitiateParentPaymentRequest { MethodKey = "razorpay" });
+                studentUser.Id, invoice.Id, new InitiateParentPaymentRequest { MethodKey = "razorpay" });
 
             // Before reconcile: the invoice is still unpaid (no webhook arrived).
             var before = await _db.Context.Invoices.FirstAsync(i => i.Id == invoice.Id);
@@ -7161,7 +7240,7 @@ namespace iucs.ace.tests
             gateway.PaidReferences.Add(result.GatewayReference!);
             _db.Context.ChangeTracker.Clear();
 
-            var refreshed = await billing.ReconcileInvoicePaymentAsync(parentUser.Id, invoice.Id);
+            var refreshed = await billing.ReconcileInvoicePaymentAsync(studentUser.Id, invoice.Id);
 
             Assert.Equal(InvoiceStatus.Paid, refreshed.Status);
             var storedInvoice = await _db.Context.Invoices.FirstAsync(i => i.Id == invoice.Id);
@@ -7175,9 +7254,9 @@ namespace iucs.ace.tests
         [Fact]
         public async Task ParentPayNow_Cash_RecordsPendingIntent_WithoutTouchingInvoice()
         {
-            var parentUser = await _db.SeedUserAsync($"cash-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            _db.Context.ParentProfiles.Add(parentProfile);
+            var studentUser = await _db.SeedUserAsync($"cash-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            _db.Context.StudentProfiles.Add(studentProfile);
             _db.Context.PaymentAccounts.Add(new PaymentAccount
             {
                 Name = "Maths",
@@ -7190,14 +7269,14 @@ namespace iucs.ace.tests
             var billing = CreateBillingService();
             var invoice = await billing.CreateInvoiceAsync(new CreateInvoiceRequest
             {
-                ParentProfileId = parentProfile.Id,
+                StudentProfileId = studentProfile.Id,
                 DepartmentId = WellKnownDepartments.Maths,
                 Amount = 1200,
                 DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(7)),
             });
 
             var result = await billing.InitiateParentPaymentAsync(
-                parentUser.Id, invoice.Id, new InitiateParentPaymentRequest { MethodKey = "cash" });
+                studentUser.Id, invoice.Id, new InitiateParentPaymentRequest { MethodKey = "cash" });
 
             Assert.Equal("cash", result.Mode);
             var intent = await _db.Context.PaymentTransactions.SingleAsync(t => t.InvoiceId == invoice.Id);
@@ -7896,14 +7975,14 @@ namespace iucs.ace.tests
         public async Task RecordEngagement_Allows_ParentWithChildInBatch()
         {
             var (batch, _, session) = await SeedBatchWithSessionAsync(totalSessions: 1);
-            var parentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            var child = new Child { ParentProfile = parentProfile, FirstName = "Kid", LastName = "One" };
-            _db.Context.AddRange(parentProfile, child);
+            var studentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            var child = new Child { StudentProfile = studentProfile, FirstName = "Kid", LastName = "One" };
+            _db.Context.AddRange(studentProfile, child);
             await _db.Context.SaveChangesAsync();
             _db.Context.Add(new BatchEnrollment { BatchId = batch.Id, ChildId = child.Id });
             await _db.Context.SaveChangesAsync();
-            _db.CurrentUser.UserId = parentUser.Id;
+            _db.CurrentUser.UserId = studentUser.Id;
 
             await CreateSessionService().RecordEngagementAsync(session.Id, EngagementRequest());
 
@@ -7914,12 +7993,12 @@ namespace iucs.ace.tests
         public async Task RecordEngagement_Rejects_ParentWithoutChildInBatch()
         {
             var (_, _, session) = await SeedBatchWithSessionAsync(totalSessions: 1);
-            var parentUser = await _db.SeedUserAsync($"p2-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            var child = new Child { ParentProfile = parentProfile, FirstName = "Kid", LastName = "Two" };
-            _db.Context.AddRange(parentProfile, child);
+            var studentUser = await _db.SeedUserAsync($"p2-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            var child = new Child { StudentProfile = studentProfile, FirstName = "Kid", LastName = "Two" };
+            _db.Context.AddRange(studentProfile, child);
             await _db.Context.SaveChangesAsync();
-            _db.CurrentUser.UserId = parentUser.Id;
+            _db.CurrentUser.UserId = studentUser.Id;
 
             await Assert.ThrowsAsync<ForbiddenException>(
                 () => CreateSessionService().RecordEngagementAsync(session.Id, EngagementRequest()));
@@ -7927,8 +8006,8 @@ namespace iucs.ace.tests
 
         private async Task<(User Parent, Child Child)> SeedFamilyAsync(string firstName, Guid? batchId = null)
         {
-            var parent = await _db.SeedUserAsync($"fam-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var child = new Child { ParentProfile = new ParentProfile { UserId = parent.Id }, FirstName = firstName, LastName = "K" };
+            var parent = await _db.SeedUserAsync($"fam-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var child = new Child { StudentProfile = new StudentProfile { UserId = parent.Id }, FirstName = firstName, LastName = "K" };
             _db.Context.Add(child);
             if (batchId is { } id)
             {
@@ -8087,22 +8166,22 @@ namespace iucs.ace.tests
         [Fact]
         public async Task RequestRefund_Rejects_TransactionThatNeverSucceeded()
         {
-            var parentUser = await _db.SeedUserAsync($"ref-pending-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            _db.Context.AddRange(parentProfile,
+            var studentUser = await _db.SeedUserAsync($"ref-pending-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            _db.Context.AddRange(studentProfile,
                 new PaymentAccount { Name = "P", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "t", GatewayAccountRef = "p" });
             await _db.Context.SaveChangesAsync();
 
             var billing = CreateBillingService();
             var invoice = await billing.CreateInvoiceAsync(new CreateInvoiceRequest
             {
-                ParentProfileId = parentProfile.Id, DepartmentId = WellKnownDepartments.Phonics, Amount = 1000,
+                StudentProfileId = studentProfile.Id, DepartmentId = WellKnownDepartments.Phonics, Amount = 1000,
                 DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(7)),
             });
 
             // A cash intent the parent declared but nobody has collected: Pending, so no
             // money has actually reached the platform to give back.
-            await billing.InitiateParentPaymentAsync(parentUser.Id, invoice.Id, new InitiateParentPaymentRequest { MethodKey = "cash" });
+            await billing.InitiateParentPaymentAsync(studentUser.Id, invoice.Id, new InitiateParentPaymentRequest { MethodKey = "cash" });
             var pending = await _db.Context.PaymentTransactions.FirstAsync(t => t.InvoiceId == invoice.Id);
             Assert.Equal(TransactionStatus.Pending, pending.Status);
 
@@ -8117,13 +8196,12 @@ namespace iucs.ace.tests
         [Fact]
         public async Task ApproveEnrollment_PersistsStatus_UnlocksParent_AndCreatesChild()
         {
-            var parentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            _db.Context.ParentProfiles.Add(parentProfile);
-            await _db.Context.SaveChangesAsync();
-
             var service = CreateEnrollmentService();
-            await service.SubmitAsync(parentUser.Id, new SubmitEnrollmentFormRequest { FormDataJson = "{\"childName\":\"Kid One\",\"dob\":\"2016-01-01\",\"grade\":\"3\",\"courseInterest\":\"Math\"}" });
+            await service.SubmitAsync(new SubmitEnrollmentFormRequest
+            {
+                FormDataJson = "{\"childName\":\"Kid One\",\"dob\":\"2016-01-01\",\"grade\":\"3\",\"courseInterest\":\"Math\"}",
+                GuardianName = "Guardian One", GuardianEmail = "guardian-one@test.com",
+            });
             var formId = (await service.ListAsync(null)).Single().Id;
 
             var result = await service.ReviewAsync(formId, new ReviewEnrollmentFormRequest
@@ -8135,7 +8213,7 @@ namespace iucs.ace.tests
             });
 
             Assert.Equal(EnrollmentFormStatus.Approved, result.Status);
-            var refreshedParent = await _db.Context.ParentProfiles.FirstAsync(p => p.Id == parentProfile.Id);
+            var refreshedParent = await _db.Context.StudentProfiles.FirstAsync(p => p.Id == result.StudentProfileId);
             Assert.True(refreshedParent.EnrollmentFormCompleted);
             Assert.Single(_db.Context.Children.ToList());
         }
@@ -8143,13 +8221,12 @@ namespace iucs.ace.tests
         [Fact]
         public async Task ApproveEnrollment_RejectsAFutureDateOfBirth()
         {
-            var parentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            _db.Context.ParentProfiles.Add(parentProfile);
-            await _db.Context.SaveChangesAsync();
-
             var service = CreateEnrollmentService();
-            await service.SubmitAsync(parentUser.Id, new SubmitEnrollmentFormRequest { FormDataJson = "{\"childName\":\"Kid One\",\"dob\":\"2016-01-01\",\"grade\":\"3\",\"courseInterest\":\"Math\"}" });
+            await service.SubmitAsync(new SubmitEnrollmentFormRequest
+            {
+                FormDataJson = "{\"childName\":\"Kid One\",\"dob\":\"2016-01-01\",\"grade\":\"3\",\"courseInterest\":\"Math\"}",
+                GuardianName = "Guardian One", GuardianEmail = "guardian-one@test.com",
+            });
             var formId = (await service.ListAsync(null)).Single().Id;
 
             await Assert.ThrowsAsync<DomainValidationException>(() => service.ReviewAsync(formId, new ReviewEnrollmentFormRequest
@@ -8168,13 +8245,12 @@ namespace iucs.ace.tests
         [Fact]
         public async Task ApproveEnrollment_RequiresADateOfBirth_ButRejectingNeverNeedsOne()
         {
-            var parentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            _db.Context.ParentProfiles.Add(parentProfile);
-            await _db.Context.SaveChangesAsync();
-
             var service = CreateEnrollmentService();
-            await service.SubmitAsync(parentUser.Id, new SubmitEnrollmentFormRequest { FormDataJson = "{\"childName\":\"Kid One\",\"dob\":\"2016-01-01\",\"grade\":\"3\",\"courseInterest\":\"Math\"}" });
+            await service.SubmitAsync(new SubmitEnrollmentFormRequest
+            {
+                FormDataJson = "{\"childName\":\"Kid One\",\"dob\":\"2016-01-01\",\"grade\":\"3\",\"courseInterest\":\"Math\"}",
+                GuardianName = "Guardian One", GuardianEmail = "guardian-one@test.com",
+            });
             var formId = (await service.ListAsync(null)).Single().Id;
 
             // Not [Required] on the DTO — a reject request never touches this field and
@@ -8186,15 +8262,17 @@ namespace iucs.ace.tests
         [Fact]
         public async Task ApproveEnrollment_WithPackagePlan_StartsSubscription_AndIssuesFirstInvoice()
         {
-            var parentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
             var plan = new PackagePlan { Name = "Phonics Monthly", BillingType = BillingType.Subscription, BillingCycle = BillingCycle.Monthly, Price = 2500 };
-            _db.Context.AddRange(parentProfile, plan,
+            _db.Context.AddRange(plan,
                 new PaymentAccount { Name = "P", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "t", GatewayAccountRef = "p" });
             await _db.Context.SaveChangesAsync();
 
             var service = CreateEnrollmentService();
-            await service.SubmitAsync(parentUser.Id, new SubmitEnrollmentFormRequest { FormDataJson = "{\"childName\":\"Kid One\",\"dob\":\"2016-01-01\",\"grade\":\"3\",\"courseInterest\":\"Math\"}" });
+            await service.SubmitAsync(new SubmitEnrollmentFormRequest
+            {
+                FormDataJson = "{\"childName\":\"Kid One\",\"dob\":\"2016-01-01\",\"grade\":\"3\",\"courseInterest\":\"Math\"}",
+                GuardianName = "Guardian One", GuardianEmail = "guardian-one@test.com",
+            });
             var formId = (await service.ListAsync(null)).Single().Id;
 
             var result = await service.ReviewAsync(formId, new ReviewEnrollmentFormRequest
@@ -8220,14 +8298,16 @@ namespace iucs.ace.tests
         [Fact]
         public async Task ApproveEnrollment_WithPlanButNoPaymentAccount_FailsWithoutApproving()
         {
-            var parentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
             var plan = new PackagePlan { Name = "Unroutable", BillingType = BillingType.Subscription, BillingCycle = BillingCycle.Monthly, Price = 900 };
-            _db.Context.AddRange(parentProfile, plan);
+            _db.Context.Add(plan);
             await _db.Context.SaveChangesAsync();
 
             var service = CreateEnrollmentService();
-            await service.SubmitAsync(parentUser.Id, new SubmitEnrollmentFormRequest { FormDataJson = "{\"childName\":\"Kid One\",\"dob\":\"2016-01-01\",\"grade\":\"3\",\"courseInterest\":\"Math\"}" });
+            await service.SubmitAsync(new SubmitEnrollmentFormRequest
+            {
+                FormDataJson = "{\"childName\":\"Kid One\",\"dob\":\"2016-01-01\",\"grade\":\"3\",\"courseInterest\":\"Math\"}",
+                GuardianName = "Guardian One", GuardianEmail = "guardian-one@test.com",
+            });
             var formId = (await service.ListAsync(null)).Single().Id;
 
             await Assert.ThrowsAsync<DomainValidationException>(() => service.ReviewAsync(formId, new ReviewEnrollmentFormRequest
@@ -8237,20 +8317,22 @@ namespace iucs.ace.tests
                 PackagePlanId = plan.Id,
             }));
 
-            // The bad billing pick must not leave a half-approved form behind.
+            // The bad billing pick must not leave a half-approved form behind, and must fail
+            // before the new student account itself is even created.
             Assert.Equal(EnrollmentFormStatus.Submitted, (await service.GetAsync(formId)).Status);
             Assert.Empty(_db.Context.Children.ToList());
             Assert.Empty(_db.Context.Subscriptions.ToList());
+            Assert.DoesNotContain(_db.Context.Users.ToList(), u => u.Role == UserRole.Student);
         }
 
         [Fact]
         public async Task AssignStudent_PlacesChildInBatch_AndNotifiesParent()
         {
             var (batch, _, _) = await SeedBatchWithSessionAsync(totalSessions: 1, includeSession: false);
-            var parentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            var child = new Child { ParentProfile = parentProfile, FirstName = "Kid", LastName = "One", IsActive = true };
-            _db.Context.AddRange(parentProfile, child);
+            var studentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            var child = new Child { StudentProfile = studentProfile, FirstName = "Kid", LastName = "One", IsActive = true };
+            _db.Context.AddRange(studentProfile, child);
             await _db.Context.SaveChangesAsync();
 
             var service = CreateBatchService();
@@ -8261,7 +8343,7 @@ namespace iucs.ace.tests
             var enrollment = Assert.Single(_db.Context.BatchEnrollments.ToList());
             Assert.Equal(batch.Id, enrollment.BatchId);
             Assert.Equal(1, (await service.GetAsync(batch.Id)).EnrolledCount);
-            Assert.Contains(_emailSender.Sent, m => m.To == parentUser.Email && m.Subject.Contains("assigned to a batch"));
+            Assert.Contains(_emailSender.Sent, m => m.To == studentUser.Email && m.Subject.Contains("assigned to a batch"));
         }
 
         [Fact]
@@ -8272,16 +8354,16 @@ namespace iucs.ace.tests
             var category = new CourseCategory { Name = $"Cat-{Guid.NewGuid():N}", DepartmentId = WellKnownDepartments.Phonics };
             var course = new Course { CourseCategory = category, Name = "Course", Type = CourseType.Group, DurationMinutes = 45, Price = 100, TotalSessions = 1, DepartmentId = WellKnownDepartments.Phonics };
             var batch = new Batch { Course = course, TeacherProfile = teacher, Name = "Full Batch", Capacity = 1 };
-            var parentProfile = new ParentProfile { UserId = (await _db.SeedUserAsync($"p1-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent)).Id };
-            var seatedChild = new Child { ParentProfile = parentProfile, FirstName = "Seated", LastName = "Kid", IsActive = true };
-            _db.Context.AddRange(teacher, category, course, batch, parentProfile, seatedChild);
+            var studentProfile = new StudentProfile { UserId = (await _db.SeedUserAsync($"p1-{Guid.NewGuid():N}@test.com", "x", UserRole.Student)).Id };
+            var seatedChild = new Child { StudentProfile = studentProfile, FirstName = "Seated", LastName = "Kid", IsActive = true };
+            _db.Context.AddRange(teacher, category, course, batch, studentProfile, seatedChild);
             await _db.Context.SaveChangesAsync();
 
             var service = CreateBatchService();
             await service.AssignStudentAsync(batch.Id, seatedChild.Id);
 
-            var otherParentProfile = new ParentProfile { UserId = (await _db.SeedUserAsync($"p2-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent)).Id };
-            var waitingChild = new Child { ParentProfile = otherParentProfile, FirstName = "Waiting", LastName = "Kid", IsActive = true };
+            var otherParentProfile = new StudentProfile { UserId = (await _db.SeedUserAsync($"p2-{Guid.NewGuid():N}@test.com", "x", UserRole.Student)).Id };
+            var waitingChild = new Child { StudentProfile = otherParentProfile, FirstName = "Waiting", LastName = "Kid", IsActive = true };
             _db.Context.AddRange(otherParentProfile, waitingChild);
             await _db.Context.SaveChangesAsync();
 
@@ -8292,10 +8374,10 @@ namespace iucs.ace.tests
         public async Task AssignStudent_RejectsDuplicate_ButAllowsReassignAfterRemoval()
         {
             var (batch, _, _) = await SeedBatchWithSessionAsync(totalSessions: 1, includeSession: false);
-            var parentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            var child = new Child { ParentProfile = parentProfile, FirstName = "Kid", LastName = "One", IsActive = true };
-            _db.Context.AddRange(parentProfile, child);
+            var studentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            var child = new Child { StudentProfile = studentProfile, FirstName = "Kid", LastName = "One", IsActive = true };
+            _db.Context.AddRange(studentProfile, child);
             await _db.Context.SaveChangesAsync();
 
             var service = CreateBatchService();
@@ -8320,9 +8402,9 @@ namespace iucs.ace.tests
         public async Task RemoveChild_RefusesByDefault_WhenAnActiveBatchEnrolmentExists()
         {
             var (batch, _, _) = await SeedBatchWithSessionAsync(totalSessions: 1, includeSession: false);
-            var parentProfile = new ParentProfile { UserId = (await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent)).Id };
-            var child = new Child { ParentProfile = parentProfile, FirstName = "Kid", LastName = "One", IsActive = true };
-            _db.Context.AddRange(parentProfile, child);
+            var studentProfile = new StudentProfile { UserId = (await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Student)).Id };
+            var child = new Child { StudentProfile = studentProfile, FirstName = "Kid", LastName = "One", IsActive = true };
+            _db.Context.AddRange(studentProfile, child);
             await _db.Context.SaveChangesAsync();
 
             await CreateBatchService().AssignStudentAsync(batch.Id, child.Id);
@@ -8340,9 +8422,9 @@ namespace iucs.ace.tests
         {
             var (batchA, _, _) = await SeedBatchWithSessionAsync(totalSessions: 1, includeSession: false);
             var (batchB, _, _) = await SeedBatchWithSessionAsync(totalSessions: 1, includeSession: false);
-            var parentProfile = new ParentProfile { UserId = (await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent)).Id };
-            var child = new Child { ParentProfile = parentProfile, FirstName = "Kid", LastName = "Two", IsActive = true };
-            _db.Context.AddRange(parentProfile, child);
+            var studentProfile = new StudentProfile { UserId = (await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Student)).Id };
+            var child = new Child { StudentProfile = studentProfile, FirstName = "Kid", LastName = "Two", IsActive = true };
+            _db.Context.AddRange(studentProfile, child);
             await _db.Context.SaveChangesAsync();
 
             var batchService = CreateBatchService();
@@ -8364,12 +8446,12 @@ namespace iucs.ace.tests
         public async Task ListUnassignedStudents_ExcludesAlreadyEnrolled_AndInactiveChildren()
         {
             var (batch, _, _) = await SeedBatchWithSessionAsync(totalSessions: 1, includeSession: false);
-            var enrolledParent = new ParentProfile { UserId = (await _db.SeedUserAsync($"p1-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent)).Id };
-            var enrolledChild = new Child { ParentProfile = enrolledParent, FirstName = "Enrolled", LastName = "Kid", IsActive = true };
-            var inactiveParent = new ParentProfile { UserId = (await _db.SeedUserAsync($"p2-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent)).Id };
-            var inactiveChild = new Child { ParentProfile = inactiveParent, FirstName = "Inactive", LastName = "Kid", IsActive = false };
-            var eligibleParent = new ParentProfile { UserId = (await _db.SeedUserAsync($"p3-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent)).Id };
-            var eligibleChild = new Child { ParentProfile = eligibleParent, FirstName = "Eligible", LastName = "Kid", IsActive = true };
+            var enrolledParent = new StudentProfile { UserId = (await _db.SeedUserAsync($"p1-{Guid.NewGuid():N}@test.com", "x", UserRole.Student)).Id };
+            var enrolledChild = new Child { StudentProfile = enrolledParent, FirstName = "Enrolled", LastName = "Kid", IsActive = true };
+            var inactiveParent = new StudentProfile { UserId = (await _db.SeedUserAsync($"p2-{Guid.NewGuid():N}@test.com", "x", UserRole.Student)).Id };
+            var inactiveChild = new Child { StudentProfile = inactiveParent, FirstName = "Inactive", LastName = "Kid", IsActive = false };
+            var eligibleParent = new StudentProfile { UserId = (await _db.SeedUserAsync($"p3-{Guid.NewGuid():N}@test.com", "x", UserRole.Student)).Id };
+            var eligibleChild = new Child { StudentProfile = eligibleParent, FirstName = "Eligible", LastName = "Kid", IsActive = true };
             _db.Context.AddRange(enrolledParent, enrolledChild, inactiveParent, inactiveChild, eligibleParent, eligibleChild);
             await _db.Context.SaveChangesAsync();
 
@@ -8386,17 +8468,18 @@ namespace iucs.ace.tests
         [Fact]
         public async Task UpdateEnrollmentForm_PersistsEditedAnswers_AndRejectsApprovedForms()
         {
-            var parentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            _db.Context.ParentProfiles.Add(new ParentProfile { UserId = parentUser.Id });
-            await _db.Context.SaveChangesAsync();
-
             var service = CreateEnrollmentService();
-            await service.SubmitAsync(parentUser.Id, new SubmitEnrollmentFormRequest { FormDataJson = "{\"childName\":\"Old Name\",\"dob\":\"2016-01-01\",\"grade\":\"1\",\"courseInterest\":\"Math\"}" });
+            await service.SubmitAsync(new SubmitEnrollmentFormRequest
+            {
+                FormDataJson = "{\"childName\":\"Old Name\",\"dob\":\"2016-01-01\",\"grade\":\"1\",\"courseInterest\":\"Math\"}",
+                GuardianName = "Guardian One", GuardianEmail = "guardian-one@test.com",
+            });
             var formId = (await service.ListAsync(null)).Single().Id;
 
-            var edited = await service.UpdateFormDataAsync(formId, new SubmitEnrollmentFormRequest
+            var edited = await service.UpdateFormDataAsync(formId, new UpdateEnrollmentFormRequest
             {
                 FormDataJson = "{\"childName\":\"New Name\",\"dob\":\"2016-01-01\",\"grade\":\"2\",\"courseInterest\":\"Math\"}",
+                GuardianName = "Guardian One", GuardianEmail = "guardian-one@test.com",
             });
             Assert.Contains("New Name", edited.FormDataJson);
             var reloaded = await service.GetAsync(formId);
@@ -8411,7 +8494,7 @@ namespace iucs.ace.tests
                 ChildDateOfBirth = DateOnly.FromDateTime(DateTime.UtcNow).AddYears(-8),
             });
             await Assert.ThrowsAsync<ConflictException>(
-                () => service.UpdateFormDataAsync(formId, new SubmitEnrollmentFormRequest { FormDataJson = "{\"childName\":\"Later\",\"dob\":\"2016-01-01\",\"grade\":\"2\",\"courseInterest\":\"Math\"}" }));
+                () => service.UpdateFormDataAsync(formId, new UpdateEnrollmentFormRequest { FormDataJson = "{\"childName\":\"Later\",\"dob\":\"2016-01-01\",\"grade\":\"2\",\"courseInterest\":\"Math\"}" }));
         }
 
         [Fact]
@@ -8665,10 +8748,10 @@ namespace iucs.ace.tests
         [Fact]
         public async Task ProgressReport_SaveThenSend_LocksContentAndEmailsParent()
         {
-            var parentUser = await _db.SeedUserAsync($"pr-parent-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            var child = new Child { ParentProfile = parentProfile, FirstName = "Aarav", LastName = "Kid", IsActive = true };
-            _db.Context.AddRange(parentProfile, child);
+            var studentUser = await _db.SeedUserAsync($"pr-parent-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            var child = new Child { StudentProfile = studentProfile, FirstName = "Aarav", LastName = "Kid", IsActive = true };
+            _db.Context.AddRange(studentProfile, child);
             await _db.Context.SaveChangesAsync();
 
             var service = CreateProgressReportService();
@@ -8692,7 +8775,7 @@ namespace iucs.ace.tests
             Assert.Equal(ProgressReportStatus.Sent, sent.Status);
             Assert.NotNull(sent.SentAtUtc);
 
-            var email = Assert.Single(_emailSender.Sent, e => e.To == parentUser.Email);
+            var email = Assert.Single(_emailSender.Sent, e => e.To == studentUser.Email);
             Assert.Contains("blending sounds", email.Body);
 
             // A sent report is locked: no further content edits, no re-sending.
@@ -8704,11 +8787,13 @@ namespace iucs.ace.tests
         [Fact]
         public async Task ProgressReport_EnsureMonthlyDrafts_SkipsInactiveChildrenAndIsIdempotent()
         {
-            var parentUser = await _db.SeedUserAsync($"pr-parent2-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            var activeChild = new Child { ParentProfile = parentProfile, FirstName = "Active", LastName = "Kid", IsActive = true };
-            var inactiveChild = new Child { ParentProfile = parentProfile, FirstName = "Inactive", LastName = "Kid", IsActive = false };
-            _db.Context.AddRange(parentProfile, activeChild, inactiveChild);
+            var activeUser = await _db.SeedUserAsync($"pr-active-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var inactiveUser = await _db.SeedUserAsync($"pr-inactive-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var activeProfile = new StudentProfile { UserId = activeUser.Id };
+            var inactiveProfile = new StudentProfile { UserId = inactiveUser.Id };
+            var activeChild = new Child { StudentProfile = activeProfile, FirstName = "Active", LastName = "Kid", IsActive = true };
+            var inactiveChild = new Child { StudentProfile = inactiveProfile, FirstName = "Inactive", LastName = "Kid", IsActive = false };
+            _db.Context.AddRange(activeProfile, inactiveProfile, activeChild, inactiveChild);
             await _db.Context.SaveChangesAsync();
 
             var service = CreateProgressReportService();
@@ -8750,7 +8835,7 @@ namespace iucs.ace.tests
         [Fact]
         public async Task NotificationQuery_ContainsStringPredicate_TranslatesAndFiltersCorrectly()
         {
-            var user = await _db.SeedUserAsync($"notif-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
+            var user = await _db.SeedUserAsync($"notif-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
             var staleHtml = new Notification
             {
                 RecipientUserId = user.Id,
@@ -8783,18 +8868,21 @@ namespace iucs.ace.tests
         [Fact]
         public async Task ParentDashboard_AggregatesPerChild_WithoutCrossContamination()
         {
-            var parentUser = await _db.SeedUserAsync($"dash-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            _db.Context.ParentProfiles.Add(parentProfile);
+            var aliceUser = await _db.SeedUserAsync($"dash-alice-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var bobUser = await _db.SeedUserAsync($"dash-bob-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var aliceProfile = new StudentProfile { UserId = aliceUser.Id };
+            var bobProfile = new StudentProfile { UserId = bobUser.Id };
+            _db.Context.StudentProfiles.AddRange(aliceProfile, bobProfile);
             await _db.Context.SaveChangesAsync();
 
             var (batchA, _, _) = await SeedBatchWithSessionAsync(10, includeSession: false);
             var (batchB, _, _) = await SeedBatchWithSessionAsync(10, includeSession: false);
 
-            // Alice sits in batch A, Bob in batch B, so a per-child aggregate that leaked
-            // across siblings (or across batches) shows up as the wrong count below.
-            var alice = new Child { ParentProfileId = parentProfile.Id, FirstName = "Alice", LastName = "A", IsActive = true };
-            var bob = new Child { ParentProfileId = parentProfile.Id, FirstName = "Bob", LastName = "B", IsActive = true };
+            // Alice sits in batch A, Bob in batch B — each is their own student/login now, so a
+            // per-child aggregate that leaked across them (or across batches) shows up as the
+            // wrong count below.
+            var alice = new Child { StudentProfileId = aliceProfile.Id, FirstName = "Alice", LastName = "A", IsActive = true };
+            var bob = new Child { StudentProfileId = bobProfile.Id, FirstName = "Bob", LastName = "B", IsActive = true };
             _db.Context.AddRange(alice, bob);
             await _db.Context.SaveChangesAsync();
 
@@ -8844,14 +8932,16 @@ namespace iucs.ace.tests
             await _db.Context.SaveChangesAsync();
             _db.Context.ChangeTracker.Clear();
 
-            var dashboard = await new ParentPortalService(_db.UnitOfWork).GetDashboardAsync(parentUser.Id);
+            var portal = new ParentPortalService(_db.UnitOfWork);
+            var aliceDashboard = await portal.GetDashboardAsync(aliceUser.Id);
+            var bobDashboard = await portal.GetDashboardAsync(bobUser.Id);
 
-            var aliceDto = dashboard.Children.Single(c => c.ChildId == alice.Id);
+            var aliceDto = aliceDashboard.Children.Single(c => c.ChildId == alice.Id);
             Assert.Equal(2, aliceDto.ClassesCompleted);
             Assert.Equal(1, aliceDto.ClassesRemaining);
             Assert.Equal(100, aliceDto.AttendancePercent);
 
-            var bobDto = dashboard.Children.Single(c => c.ChildId == bob.Id);
+            var bobDto = bobDashboard.Children.Single(c => c.ChildId == bob.Id);
             Assert.Equal(1, bobDto.ClassesCompleted);
             Assert.Equal(0, bobDto.ClassesRemaining);
             Assert.Equal(0, bobDto.AttendancePercent);
@@ -8868,14 +8958,16 @@ namespace iucs.ace.tests
         [Fact]
         public async Task ParentDashboard_ClassesCompleted_ExcludesSessionsBeforeTheChildJoinedTheBatch()
         {
-            var parentUser = await _db.SeedUserAsync($"latejoin-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            _db.Context.ParentProfiles.Add(parentProfile);
+            var earlyUser = await _db.SeedUserAsync($"latejoin-early-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var lateUser = await _db.SeedUserAsync($"latejoin-late-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var earlyProfile = new StudentProfile { UserId = earlyUser.Id };
+            var lateProfile = new StudentProfile { UserId = lateUser.Id };
+            _db.Context.StudentProfiles.AddRange(earlyProfile, lateProfile);
             await _db.Context.SaveChangesAsync();
 
             var (batch, _, _) = await SeedBatchWithSessionAsync(10, includeSession: false);
 
-            var early = new Child { ParentProfileId = parentProfile.Id, FirstName = "Early", LastName = "Bird", IsActive = true };
+            var early = new Child { StudentProfileId = earlyProfile.Id, FirstName = "Early", LastName = "Bird", IsActive = true };
             _db.Context.Add(early);
             await _db.Context.SaveChangesAsync();
             // Early's enrollment CreatedAtUtc (auto-stamped "now" on insert) predates the session below.
@@ -8894,27 +8986,29 @@ namespace iucs.ace.tests
             await _db.Context.SaveChangesAsync();
 
             // Late transfers into the SAME already-running batch after that class already happened.
-            var late = new Child { ParentProfileId = parentProfile.Id, FirstName = "Late", LastName = "Comer", IsActive = true };
+            var late = new Child { StudentProfileId = lateProfile.Id, FirstName = "Late", LastName = "Comer", IsActive = true };
             _db.Context.Add(late);
             await _db.Context.SaveChangesAsync();
             _db.Context.Add(new BatchEnrollment { BatchId = batch.Id, ChildId = late.Id, Status = EnrollmentStatus.Active });
             await _db.Context.SaveChangesAsync();
             _db.Context.ChangeTracker.Clear();
 
-            var dashboard = await new ParentPortalService(_db.UnitOfWork).GetDashboardAsync(parentUser.Id);
+            var portal = new ParentPortalService(_db.UnitOfWork);
+            var earlyDashboard = await portal.GetDashboardAsync(earlyUser.Id);
+            var lateDashboard = await portal.GetDashboardAsync(lateUser.Id);
 
-            var earlyDto = dashboard.Children.Single(c => c.ChildId == early.Id);
+            var earlyDto = earlyDashboard.Children.Single(c => c.ChildId == early.Id);
             Assert.Equal(1, earlyDto.ClassesCompleted); // was enrolled for it
 
-            var lateDto = dashboard.Children.Single(c => c.ChildId == late.Id);
+            var lateDto = lateDashboard.Children.Single(c => c.ChildId == late.Id);
             Assert.Equal(0, lateDto.ClassesCompleted); // joined after it already ran — must not inherit the batch's history
         }
 
         [Fact]
         public async Task MarkAllRead_StampsEveryUnreadRow_AndLeavesOtherRecipientsAlone()
         {
-            var user = await _db.SeedUserAsync($"notif-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var otherUser = await _db.SeedUserAsync($"notif-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
+            var user = await _db.SeedUserAsync($"notif-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var otherUser = await _db.SeedUserAsync($"notif-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
 
             Notification Unread(Guid recipientId) => new()
             {
@@ -9045,10 +9139,10 @@ namespace iucs.ace.tests
         public async Task CashIntent_CannotBeConfirmedOrRejectedTwice()
         {
             var (billing, invoice) = await SeedInvoiceAsync(amount: 1000);
-            var parentUserId = await _db.Context.ParentProfiles.AsNoTracking()
-                .Where(p => p.Id == invoice.ParentProfileId).Select(p => p.UserId).FirstAsync();
+            var studentUserId = await _db.Context.StudentProfiles.AsNoTracking()
+                .Where(p => p.Id == invoice.StudentProfileId).Select(p => p.UserId).FirstAsync();
 
-            await billing.InitiateParentPaymentAsync(parentUserId, invoice.Id, new InitiateParentPaymentRequest { MethodKey = "cash" });
+            await billing.InitiateParentPaymentAsync(studentUserId, invoice.Id, new InitiateParentPaymentRequest { MethodKey = "cash" });
             var intent = await _db.Context.PaymentTransactions.AsNoTracking()
                 .FirstAsync(t => t.InvoiceId == invoice.Id && t.Method == PaymentMethod.Cash);
 
@@ -9224,21 +9318,21 @@ namespace iucs.ace.tests
         [Fact]
         public async Task FeeSuspension_CannotBeLiftedTwice()
         {
-            var parentUser = await _db.SeedUserAsync($"susp-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
+            var studentUser = await _db.SeedUserAsync($"susp-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
             var account = new PaymentAccount { Name = "P", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "t", GatewayAccountRef = "p" };
-            _db.Context.AddRange(parentProfile, account);
+            _db.Context.AddRange(studentProfile, account);
             await _db.Context.SaveChangesAsync();
 
             var billing = CreateBillingService();
             var invoice = await billing.CreateInvoiceAsync(new CreateInvoiceRequest
             {
-                ParentProfileId = parentProfile.Id, DepartmentId = WellKnownDepartments.Phonics, Amount = 500,
+                StudentProfileId = studentProfile.Id, DepartmentId = WellKnownDepartments.Phonics, Amount = 500,
                 DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-1)),
             });
             var suspension = new FeeSuspension
             {
-                ParentProfileId = parentProfile.Id, InvoiceId = invoice.Id,
+                StudentProfileId = studentProfile.Id, InvoiceId = invoice.Id,
                 Reason = "Overdue", SuspendedAtUtc = DateTime.UtcNow,
             };
             _db.Context.FeeSuspensions.Add(suspension);
@@ -9249,7 +9343,7 @@ namespace iucs.ace.tests
 
             // Regression: NotificationType.FeeSuspension existed with zero templates wired to it --
             // a manually-lifted suspension told the parent nothing about their restored access.
-            Assert.Contains(_emailSender.Sent, m => m.To == parentUser.Email && m.Subject.Contains("restored"));
+            Assert.Contains(_emailSender.Sent, m => m.To == studentUser.Email && m.Subject.Contains("restored"));
 
             await Assert.ThrowsAsync<DomainValidationException>(() => billing.LiftSuspensionAsync(suspension.Id));
         }
@@ -9266,10 +9360,10 @@ namespace iucs.ace.tests
             // never be refunded. Only full settlement triggered it (a partial payment never
             // enters that branch), which is the common case for a cash intent.
             var (billing, invoice) = await SeedInvoiceAsync(amount: 1000);
-            var parentUserId = await _db.Context.ParentProfiles.AsNoTracking()
-                .Where(p => p.Id == invoice.ParentProfileId).Select(p => p.UserId).FirstAsync();
+            var studentUserId = await _db.Context.StudentProfiles.AsNoTracking()
+                .Where(p => p.Id == invoice.StudentProfileId).Select(p => p.UserId).FirstAsync();
 
-            await billing.InitiateParentPaymentAsync(parentUserId, invoice.Id, new InitiateParentPaymentRequest { MethodKey = "cash" });
+            await billing.InitiateParentPaymentAsync(studentUserId, invoice.Id, new InitiateParentPaymentRequest { MethodKey = "cash" });
             var intent = await _db.Context.PaymentTransactions.AsNoTracking()
                 .FirstAsync(t => t.InvoiceId == invoice.Id && t.Method == PaymentMethod.Cash);
 
@@ -9301,10 +9395,10 @@ namespace iucs.ace.tests
             // Same defect, sibling call site: RecordPaymentAsync reuses the parent's pending cash
             // intent instead of inserting a duplicate row, so it hit the identical sweep.
             var (billing, invoice) = await SeedInvoiceAsync(amount: 800);
-            var parentUserId = await _db.Context.ParentProfiles.AsNoTracking()
-                .Where(p => p.Id == invoice.ParentProfileId).Select(p => p.UserId).FirstAsync();
+            var studentUserId = await _db.Context.StudentProfiles.AsNoTracking()
+                .Where(p => p.Id == invoice.StudentProfileId).Select(p => p.UserId).FirstAsync();
 
-            await billing.InitiateParentPaymentAsync(parentUserId, invoice.Id, new InitiateParentPaymentRequest { MethodKey = "cash" });
+            await billing.InitiateParentPaymentAsync(studentUserId, invoice.Id, new InitiateParentPaymentRequest { MethodKey = "cash" });
 
             await billing.RecordPaymentAsync(invoice.Id, new RecordPaymentRequest { Amount = 800, Method = PaymentMethod.Cash });
 
@@ -9325,7 +9419,7 @@ namespace iucs.ace.tests
             var (billing, leadInvoice) = await SeedInvoiceAsync(amount: 5000);
             var ownDto = await billing.CreateInvoiceAsync(new CreateInvoiceRequest
             {
-                ParentProfileId = leadInvoice.ParentProfileId, DepartmentId = WellKnownDepartments.Phonics, Amount = 3000,
+                StudentProfileId = leadInvoice.StudentProfileId, DepartmentId = WellKnownDepartments.Phonics, Amount = 3000,
                 DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(7)),
             });
             var ownInvoice = await _db.Context.Invoices.AsNoTracking().FirstAsync(i => i.Id == ownDto.Id);
@@ -9439,16 +9533,16 @@ namespace iucs.ace.tests
             // request 1 saw. That is exactly the read the check-then-insert depends on; on
             // Postgres two overlapping requests reach it by timing instead.
             var gateway = new FakePaymentGateway();
-            var parentUser = await _db.SeedUserAsync($"ref-stack-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            _db.Context.AddRange(parentProfile,
+            var studentUser = await _db.SeedUserAsync($"ref-stack-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            _db.Context.AddRange(studentProfile,
                 new PaymentAccount { Name = "P", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "t", GatewayAccountRef = "p" });
             await _db.Context.SaveChangesAsync();
 
             var billing1 = CreateBillingService(gateway);
             var invoice = await billing1.CreateInvoiceAsync(new CreateInvoiceRequest
             {
-                ParentProfileId = parentProfile.Id, DepartmentId = WellKnownDepartments.Phonics, Amount = 1000,
+                StudentProfileId = studentProfile.Id, DepartmentId = WellKnownDepartments.Phonics, Amount = 1000,
                 DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(7)),
             });
             await billing1.RecordPaymentAsync(invoice.Id, new RecordPaymentRequest { Amount = 1000 });
@@ -9506,8 +9600,6 @@ namespace iucs.ace.tests
             var actingAdmin = await _db.SeedUserAsync($"admin-{Guid.NewGuid():N}@test.com", "x", UserRole.Admin);
             _db.CurrentUser.UserId = actingAdmin.Id;
 
-            var parentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
             var plan = new PackagePlan
             {
                 Name = "Phonics Monthly", BillingType = BillingType.Subscription,
@@ -9517,17 +9609,22 @@ namespace iucs.ace.tests
             {
                 Name = "Phonics", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "t", GatewayAccountRef = "p",
             };
-            _db.Context.AddRange(parentProfile, plan, account);
+            _db.Context.AddRange(plan, account);
             await _db.Context.SaveChangesAsync();
 
             var service = CreateEnrollmentService();
-            await service.SubmitAsync(parentUser.Id, new SubmitEnrollmentFormRequest { FormDataJson = "{\"childName\":\"Kid One\",\"dob\":\"2016-01-01\",\"grade\":\"3\",\"courseInterest\":\"Math\"}" });
+            await service.SubmitAsync(new SubmitEnrollmentFormRequest
+            {
+                FormDataJson = "{\"childName\":\"Kid One\",\"dob\":\"2016-01-01\",\"grade\":\"3\",\"courseInterest\":\"Math\"}",
+                GuardianName = "Guardian One", GuardianEmail = "guardian-one@test.com",
+            });
             var formId = (await service.ListAsync(null)).Single().Id;
-            await service.ReviewAsync(formId, new ReviewEnrollmentFormRequest
+            var approved = await service.ReviewAsync(formId, new ReviewEnrollmentFormRequest
             {
                 Approve = true, ChildFirstName = "Kid", ChildLastName = "One",
                 ChildDateOfBirth = DateOnly.FromDateTime(DateTime.UtcNow).AddYears(-8), PackagePlanId = plan.Id,
             });
+            var studentProfileId = approved.StudentProfileId!.Value;
 
             var (verifyContext, _) = _db.CreateConcurrentSession();
             var child = await verifyContext.Children.SingleAsync();
@@ -9535,11 +9632,11 @@ namespace iucs.ace.tests
             var invoice = await verifyContext.Invoices.SingleAsync();
 
             // Every foreign key points at the row it claims to.
-            Assert.Equal(parentProfile.Id, child.ParentProfileId);
-            Assert.Equal(parentProfile.Id, subscription.ParentProfileId);
+            Assert.Equal(studentProfileId, child.StudentProfileId);
+            Assert.Equal(studentProfileId, subscription.StudentProfileId);
             Assert.Equal(child.Id, subscription.ChildId);
             Assert.Equal(plan.Id, subscription.PackagePlanId);
-            Assert.Equal(parentProfile.Id, invoice.ParentProfileId);
+            Assert.Equal(studentProfileId, invoice.StudentProfileId);
             Assert.Equal(child.Id, invoice.ChildId);
             Assert.Equal(subscription.Id, invoice.SubscriptionId);
             Assert.Equal(account.Id, invoice.PaymentAccountId); // routed to the department's account
@@ -9568,14 +9665,13 @@ namespace iucs.ace.tests
         [Fact]
         public async Task SoftDeletedChild_IsExcludedFromParentDashboardAndBatchAssignment()
         {
-            var parentUser = await _db.SeedUserAsync($"sd-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            _db.Context.Add(parentProfile);
+            var studentUser = await _db.SeedUserAsync($"sd-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            _db.Context.Add(studentProfile);
             await _db.Context.SaveChangesAsync();
 
-            var kept = new Child { ParentProfileId = parentProfile.Id, FirstName = "Kept", LastName = "Child" };
-            var removed = new Child { ParentProfileId = parentProfile.Id, FirstName = "Removed", LastName = "Child" };
-            _db.Context.Children.AddRange(kept, removed);
+            var removed = new Child { StudentProfileId = studentProfile.Id, FirstName = "Removed", LastName = "Child" };
+            _db.Context.Children.Add(removed);
             await _db.Context.SaveChangesAsync();
 
             // Repository.Remove is transparently converted to a soft delete by the interceptor.
@@ -9589,9 +9685,8 @@ namespace iucs.ace.tests
             verifyContext.Dispose();
 
             // The global query filter must keep it out of everything user-facing.
-            var dashboard = await new ParentPortalService(_db.UnitOfWork).GetDashboardAsync(parentUser.Id);
-            var only = Assert.Single(dashboard.Children);
-            Assert.Equal(kept.Id, only.ChildId);
+            var dashboard = await new ParentPortalService(_db.UnitOfWork).GetDashboardAsync(studentUser.Id);
+            Assert.Empty(dashboard.Children);
         }
 
         [Fact]
@@ -9600,15 +9695,15 @@ namespace iucs.ace.tests
             // A bulk-imported child (the wise.live migration) never passes through an approved
             // enrollment form, so the stored flag stays false -- but the family is already
             // onboarded and must not be sent back to fill the enrollment form again.
-            var parentUser = await _db.SeedUserAsync($"imp-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            _db.Context.Add(parentProfile);
+            var studentUser = await _db.SeedUserAsync($"imp-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            _db.Context.Add(studentProfile);
             await _db.Context.SaveChangesAsync();
-            _db.Context.Children.Add(new Child { ParentProfileId = parentProfile.Id, FirstName = "Imported", LastName = "Kid", IsActive = true });
+            _db.Context.Children.Add(new Child { StudentProfileId = studentProfile.Id, FirstName = "Imported", LastName = "Kid", IsActive = true });
             await _db.Context.SaveChangesAsync();
-            Assert.False((await _db.Context.ParentProfiles.FirstAsync(p => p.Id == parentProfile.Id)).EnrollmentFormCompleted);
+            Assert.False((await _db.Context.StudentProfiles.FirstAsync(p => p.Id == studentProfile.Id)).EnrollmentFormCompleted);
 
-            var dashboard = await new ParentPortalService(_db.UnitOfWork).GetDashboardAsync(parentUser.Id);
+            var dashboard = await new ParentPortalService(_db.UnitOfWork).GetDashboardAsync(studentUser.Id);
 
             Assert.True(dashboard.EnrollmentFormCompleted);
         }
@@ -9616,14 +9711,14 @@ namespace iucs.ace.tests
         [Fact]
         public async Task ParentDashboard_EnrollmentGate_StaysClosedWithoutAnActiveChild()
         {
-            var noChildUser = await _db.SeedUserAsync($"nochild-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            _db.Context.Add(new ParentProfile { UserId = noChildUser.Id });
+            var noChildUser = await _db.SeedUserAsync($"nochild-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            _db.Context.Add(new StudentProfile { UserId = noChildUser.Id });
 
-            var inactiveUser = await _db.SeedUserAsync($"inactive-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var inactiveProfile = new ParentProfile { UserId = inactiveUser.Id };
+            var inactiveUser = await _db.SeedUserAsync($"inactive-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var inactiveProfile = new StudentProfile { UserId = inactiveUser.Id };
             _db.Context.Add(inactiveProfile);
             await _db.Context.SaveChangesAsync();
-            _db.Context.Children.Add(new Child { ParentProfileId = inactiveProfile.Id, FirstName = "Withdrawn", LastName = "Kid", IsActive = false });
+            _db.Context.Children.Add(new Child { StudentProfileId = inactiveProfile.Id, FirstName = "Withdrawn", LastName = "Kid", IsActive = false });
             await _db.Context.SaveChangesAsync();
 
             var service = new ParentPortalService(_db.UnitOfWork);
@@ -9637,11 +9732,11 @@ namespace iucs.ace.tests
         public async Task ParentPortal_NeverLeaksAnotherParentsInvoicesOrRecordings()
         {
             var (billingA, invoiceA) = await SeedInvoiceAsync(amount: 1000);
-            var parentAUserId = await _db.Context.ParentProfiles.AsNoTracking()
-                .Where(p => p.Id == invoiceA.ParentProfileId).Select(p => p.UserId).FirstAsync();
+            var parentAUserId = await _db.Context.StudentProfiles.AsNoTracking()
+                .Where(p => p.Id == invoiceA.StudentProfileId).Select(p => p.UserId).FirstAsync();
 
-            var intruderUser = await _db.SeedUserAsync($"intruder-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            _db.Context.ParentProfiles.Add(new ParentProfile { UserId = intruderUser.Id });
+            var intruderUser = await _db.SeedUserAsync($"intruder-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            _db.Context.StudentProfiles.Add(new StudentProfile { UserId = intruderUser.Id });
             await _db.Context.SaveChangesAsync();
 
             var portal = new ParentPortalService(_db.UnitOfWork);
@@ -9720,8 +9815,8 @@ namespace iucs.ace.tests
         public async Task Gamification_RejectsSelfMintedMilestonesAndNonParticipants()
         {
             var (_, _, session) = await SeedBatchWithSessionAsync(totalSessions: 1);
-            var outsiderUser = await _db.SeedUserAsync($"out-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            _db.Context.ParentProfiles.Add(new ParentProfile { UserId = outsiderUser.Id });
+            var outsiderUser = await _db.SeedUserAsync($"out-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            _db.Context.StudentProfiles.Add(new StudentProfile { UserId = outsiderUser.Id });
             await _db.Context.SaveChangesAsync();
 
             var gamification = CreateGamificationService();
@@ -9754,16 +9849,16 @@ namespace iucs.ace.tests
         public async Task Gamification_ParentReportsStarForOwnEnrolledChild_Succeeds()
         {
             var (batch, _, session) = await SeedBatchWithSessionAsync(totalSessions: 1);
-            var parentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            var child = new Child { ParentProfile = parentProfile, FirstName = "Aarav", LastName = "Kapoor" };
-            _db.Context.AddRange(parentProfile, child);
+            var studentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            var child = new Child { StudentProfile = studentProfile, FirstName = "Aarav", LastName = "Kapoor" };
+            _db.Context.AddRange(studentProfile, child);
             await _db.Context.SaveChangesAsync();
             _db.Context.Add(new BatchEnrollment { BatchId = batch.Id, ChildId = child.Id });
             await _db.Context.SaveChangesAsync();
 
             var gamification = CreateGamificationService();
-            var granted = await gamification.GrantAsync(parentUser.Id, new GrantAwardRequest
+            var granted = await gamification.GrantAsync(studentUser.Id, new GrantAwardRequest
             {
                 SessionId = session.Id, ParticipantName = "Aarav Kapoor", Kind = AwardKind.Star, Points = 1,
             });
@@ -9782,17 +9877,17 @@ namespace iucs.ace.tests
         public async Task Gamification_ParentReportsStarUnderAnotherChildsName_IsForbidden()
         {
             var (batch, _, session) = await SeedBatchWithSessionAsync(totalSessions: 1);
-            var parentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            var ownChild = new Child { ParentProfile = parentProfile, FirstName = "Aarav", LastName = "Kapoor" };
-            _db.Context.AddRange(parentProfile, ownChild);
+            var studentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            var ownChild = new Child { StudentProfile = studentProfile, FirstName = "Aarav", LastName = "Kapoor" };
+            _db.Context.AddRange(studentProfile, ownChild);
             await _db.Context.SaveChangesAsync();
             _db.Context.Add(new BatchEnrollment { BatchId = batch.Id, ChildId = ownChild.Id });
             await _db.Context.SaveChangesAsync();
 
             var gamification = CreateGamificationService();
             await Assert.ThrowsAsync<ForbiddenException>(() =>
-                gamification.GrantAsync(parentUser.Id, new GrantAwardRequest
+                gamification.GrantAsync(studentUser.Id, new GrantAwardRequest
                 {
                     // A genuinely-enrolled parent, but naming a different child than their own.
                     SessionId = session.Id, ParticipantName = "Some Classmate", Kind = AwardKind.Star, Points = 1,
@@ -9823,16 +9918,16 @@ namespace iucs.ace.tests
 
         private async Task<(BillingService Billing, Invoice Invoice)> SeedInvoiceAsync(decimal amount)
         {
-            var parentUser = await _db.SeedUserAsync($"inv-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            _db.Context.AddRange(parentProfile,
+            var studentUser = await _db.SeedUserAsync($"inv-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            _db.Context.AddRange(studentProfile,
                 new PaymentAccount { Name = "P", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "t", GatewayAccountRef = "p" });
             await _db.Context.SaveChangesAsync();
 
             var billing = CreateBillingService();
             var dto = await billing.CreateInvoiceAsync(new CreateInvoiceRequest
             {
-                ParentProfileId = parentProfile.Id, DepartmentId = WellKnownDepartments.Phonics, Amount = amount,
+                StudentProfileId = studentProfile.Id, DepartmentId = WellKnownDepartments.Phonics, Amount = amount,
                 DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(7)),
             });
             return (billing, await _db.Context.Invoices.AsNoTracking().FirstAsync(i => i.Id == dto.Id));
@@ -9987,10 +10082,12 @@ namespace iucs.ace.tests
             batch.TeacherPayoutBasis = basis;
             if (basis == TeacherPayBasis.PerStudent)
             {
-                var parentUser = await _db.SeedUserAsync($"pay-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-                var profile = new ParentProfile { UserId = parentUser.Id };
                 foreach (var name in new[] { "A", "B" })
-                    _db.Context.Add(new BatchEnrollment { Batch = batch, Child = new Child { ParentProfile = profile, FirstName = name, LastName = "One" } });
+                {
+                    var studentUser = await _db.SeedUserAsync($"pay-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+                    var profile = new StudentProfile { UserId = studentUser.Id };
+                    _db.Context.Add(new BatchEnrollment { Batch = batch, Child = new Child { StudentProfile = profile, FirstName = name, LastName = "One" } });
+                }
             }
             await _db.Context.SaveChangesAsync();
             var item = await CreatePayoutService().AccrueForSessionAsync(session, PayoutItemType.SessionEarning, null);
@@ -10310,12 +10407,12 @@ namespace iucs.ace.tests
         [Fact]
         public async Task RenewSubscription_Conflicts_WhenChildAlreadyHasAnActiveSubscriptionOnThatPlan()
         {
-            var (parentProfile, child, plan) = await SeedSubscriptionFixtureAsync();
+            var (studentProfile, child, plan) = await SeedSubscriptionFixtureAsync();
             var billing = CreateBillingService();
 
             var first = await billing.CreateSubscriptionAsync(new CreateSubscriptionRequest
             {
-                ParentProfileId = parentProfile.Id,
+                StudentProfileId = studentProfile.Id,
                 ChildId = child.Id,
                 PackagePlanId = plan.Id,
                 StartDate = DateOnly.FromDateTime(DateTime.UtcNow),
@@ -10325,7 +10422,7 @@ namespace iucs.ace.tests
             // Free to re-subscribe now that the first one is Cancelled.
             var second = await billing.CreateSubscriptionAsync(new CreateSubscriptionRequest
             {
-                ParentProfileId = parentProfile.Id,
+                StudentProfileId = studentProfile.Id,
                 ChildId = child.Id,
                 PackagePlanId = plan.Id,
                 StartDate = DateOnly.FromDateTime(DateTime.UtcNow),
@@ -10352,12 +10449,12 @@ namespace iucs.ace.tests
         [Fact]
         public async Task RenewSubscription_StillRenews_WhenNoOtherActiveSubscriptionExists()
         {
-            var (parentProfile, child, plan) = await SeedSubscriptionFixtureAsync();
+            var (studentProfile, child, plan) = await SeedSubscriptionFixtureAsync();
             var billing = CreateBillingService();
 
             var subscription = await billing.CreateSubscriptionAsync(new CreateSubscriptionRequest
             {
-                ParentProfileId = parentProfile.Id,
+                StudentProfileId = studentProfile.Id,
                 ChildId = child.Id,
                 PackagePlanId = plan.Id,
                 StartDate = DateOnly.FromDateTime(DateTime.UtcNow),
@@ -10389,12 +10486,12 @@ namespace iucs.ace.tests
         [Fact]
         public async Task RenewSubscription_InvoicesTheRenewalForExactlyThePlanPrice()
         {
-            var (parentProfile, child, plan) = await SeedSubscriptionFixtureAsync();
+            var (studentProfile, child, plan) = await SeedSubscriptionFixtureAsync();
             var billing = CreateBillingService();
 
             var subscription = await billing.CreateSubscriptionAsync(new CreateSubscriptionRequest
             {
-                ParentProfileId = parentProfile.Id,
+                StudentProfileId = studentProfile.Id,
                 ChildId = child.Id,
                 PackagePlanId = plan.Id,
                 StartDate = DateOnly.FromDateTime(DateTime.UtcNow),
@@ -10523,7 +10620,7 @@ namespace iucs.ace.tests
             {
                 var invoice = await billing.CreateInvoiceAsync(new CreateInvoiceRequest
                 {
-                    ParentProfileId = mine.Id,
+                    StudentProfileId = mine.Id,
                     DepartmentId = WellKnownDepartments.Phonics,
                     Amount = 100 + i,
                     DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(7)),
@@ -10535,7 +10632,7 @@ namespace iucs.ace.tests
             {
                 await billing.CreateInvoiceAsync(new CreateInvoiceRequest
                 {
-                    ParentProfileId = other.Id,
+                    StudentProfileId = other.Id,
                     DepartmentId = WellKnownDepartments.Phonics,
                     Amount = 900,
                     DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(7)),
@@ -10564,7 +10661,7 @@ namespace iucs.ace.tests
             Assert.Equal(3, firstPage.TotalCount);
             Assert.Equal(2, firstPage.Items.Count);
             Assert.All(firstPage.Items, i => Assert.Equal(InvoiceStatus.Pending, i.Status));
-            Assert.All(firstPage.Items, i => Assert.Equal(mine.Id, i.ParentProfileId));
+            Assert.All(firstPage.Items, i => Assert.Equal(mine.Id, i.StudentProfileId));
 
             var secondPage = await billing.ListInvoicesAsync(InvoiceStatus.Pending, mine.Id, page: 2, pageSize: 2);
             Assert.Single(secondPage.Items);
@@ -10591,34 +10688,34 @@ namespace iucs.ace.tests
         [Fact]
         public async Task ListInvoices_ClampsANonPositivePageOrPageSize()
         {
-            var (parentProfile, _) = await SeedInvoiceOwnerAsync();
+            var (studentProfile, _) = await SeedInvoiceOwnerAsync();
             var billing = CreateBillingService();
             for (var i = 0; i < 3; i++)
             {
                 await billing.CreateInvoiceAsync(new CreateInvoiceRequest
                 {
-                    ParentProfileId = parentProfile.Id,
+                    StudentProfileId = studentProfile.Id,
                     DepartmentId = WellKnownDepartments.Phonics,
                     Amount = 100 + i,
                     DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(7)),
                 });
             }
 
-            var pageZero = await billing.ListInvoicesAsync(null, parentProfile.Id, page: 0, pageSize: 2);
+            var pageZero = await billing.ListInvoicesAsync(null, studentProfile.Id, page: 0, pageSize: 2);
             Assert.Equal(1, pageZero.Page);
             Assert.Equal(2, pageZero.Items.Count);
 
-            var negativePage = await billing.ListInvoicesAsync(null, parentProfile.Id, page: -5, pageSize: 2);
+            var negativePage = await billing.ListInvoicesAsync(null, studentProfile.Id, page: -5, pageSize: 2);
             Assert.Equal(1, negativePage.Page);
             Assert.Equal(pageZero.Items.Select(i => i.Id), negativePage.Items.Select(i => i.Id));
 
             // pageSize floors at 1 rather than returning an empty page for a valid request.
-            var zeroSize = await billing.ListInvoicesAsync(null, parentProfile.Id, page: 1, pageSize: 0);
+            var zeroSize = await billing.ListInvoicesAsync(null, studentProfile.Id, page: 1, pageSize: 0);
             Assert.Equal(1, zeroSize.PageSize);
             Assert.Single(zeroSize.Items);
             Assert.Equal(3, zeroSize.TotalCount);
 
-            var negativeSize = await billing.ListInvoicesAsync(null, parentProfile.Id, page: 1, pageSize: -10);
+            var negativeSize = await billing.ListInvoicesAsync(null, studentProfile.Id, page: 1, pageSize: -10);
             Assert.Equal(1, negativeSize.PageSize);
         }
 
@@ -10718,7 +10815,7 @@ namespace iucs.ace.tests
         [Fact]
         public async Task ResetPin_ReturnsAWorkingPin_WithoutSendingAnything()
         {
-            var user = await _db.SeedUserAsync($"resetpin-{Guid.NewGuid():N}@test.com", "old-pin", UserRole.Parent);
+            var user = await _db.SeedUserAsync($"resetpin-{Guid.NewGuid():N}@test.com", "old-pin", UserRole.Student);
             var originalHash = user.PinHash;
 
             var temporaryPin = await CreateUserService().ResetPinAsync(user.Id);
@@ -10755,7 +10852,7 @@ namespace iucs.ace.tests
         [Fact]
         public async Task RevealPin_ReturnsTheSystemIssuedPin_AfterAReset_AndIsAudited()
         {
-            var user = await _db.SeedUserAsync($"reveal-{Guid.NewGuid():N}@test.com", "old-pin", UserRole.Parent);
+            var user = await _db.SeedUserAsync($"reveal-{Guid.NewGuid():N}@test.com", "old-pin", UserRole.Student);
             var service = CreateUserService();
 
             var issued = await service.ResetPinAsync(user.Id);
@@ -10773,7 +10870,7 @@ namespace iucs.ace.tests
         public async Task ViewAsParent_IssuesAViewAsTokenForTheParent_WithoutTouchingTheirPin_AndIsAudited()
         {
             var rm = await _db.SeedUserAsync($"rm-{Guid.NewGuid():N}@test.com", "rm-pin", UserRole.SubAdmin);
-            var parent = await _db.SeedUserAsync($"viewas-{Guid.NewGuid():N}@test.com", "chosen-by-parent", UserRole.Parent);
+            var parent = await _db.SeedUserAsync($"viewas-{Guid.NewGuid():N}@test.com", "chosen-by-parent", UserRole.Student);
             var originalHash = parent.PinHash;
             _db.CurrentUser.UserId = rm.Id;
 
@@ -10796,7 +10893,7 @@ namespace iucs.ace.tests
             var rm = await _db.SeedUserAsync($"rm-{Guid.NewGuid():N}@test.com", "rm-pin", UserRole.SubAdmin);
             var teacher = await _db.SeedUserAsync($"t-{Guid.NewGuid():N}@test.com", "pin", UserRole.Teacher);
             var admin = await _db.SeedUserAsync($"a-{Guid.NewGuid():N}@test.com", "pin", UserRole.Admin);
-            var inactive = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "pin", UserRole.Parent);
+            var inactive = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "pin", UserRole.Student);
             var tracked = await _db.Context.Users.FirstAsync(u => u.Id == inactive.Id);
             tracked.Status = UserStatus.Inactive;
             await _db.Context.SaveChangesAsync();
@@ -10830,7 +10927,7 @@ namespace iucs.ace.tests
         public async Task ViewAsParent_RefreshKeepsTheViewAsTokenAndItsOriginalExpiry()
         {
             var rm = await _db.SeedUserAsync($"rm-{Guid.NewGuid():N}@test.com", "rm-pin", UserRole.SubAdmin);
-            var parent = await _db.SeedUserAsync($"viewas-{Guid.NewGuid():N}@test.com", "pin", UserRole.Parent);
+            var parent = await _db.SeedUserAsync($"viewas-{Guid.NewGuid():N}@test.com", "pin", UserRole.Student);
             var expiresAtUtc = DateTime.UtcNow.AddMinutes(12);
 
             var response = await CreateAuthService().GetViewAsCurrentUserAsync(parent.Id, rm.Id, expiresAtUtc);
@@ -10843,7 +10940,7 @@ namespace iucs.ace.tests
         public async Task ViewAsParent_AuditRowsDuringTheSessionCreditTheStaffMember()
         {
             var rm = await _db.SeedUserAsync($"rm-{Guid.NewGuid():N}@test.com", "rm-pin", UserRole.SubAdmin);
-            var parent = await _db.SeedUserAsync($"viewas-{Guid.NewGuid():N}@test.com", "pin", UserRole.Parent);
+            var parent = await _db.SeedUserAsync($"viewas-{Guid.NewGuid():N}@test.com", "pin", UserRole.Student);
             _db.CurrentUser.UserId = parent.Id; // a view-as token's subject is the parent...
             _db.CurrentUser.ViewAsActorUserId = rm.Id; // ...but someone else is looking
             try
@@ -10863,7 +10960,7 @@ namespace iucs.ace.tests
         public async Task RevealPin_FailsWhenNoSystemIssuedPinIsStored()
         {
             // A seeded/legacy account, or one whose user chose their own PIN: only a hash exists.
-            var user = await _db.SeedUserAsync($"nopin-{Guid.NewGuid():N}@test.com", "chosen-by-user", UserRole.Parent);
+            var user = await _db.SeedUserAsync($"nopin-{Guid.NewGuid():N}@test.com", "chosen-by-user", UserRole.Student);
 
             await Assert.ThrowsAsync<DomainValidationException>(() => CreateUserService().RevealPinAsync(user.Id));
         }
@@ -10879,7 +10976,7 @@ namespace iucs.ace.tests
         [Fact]
         public async Task UserChoosingTheirOwnPin_DropsTheStoredSystemIssuedOne()
         {
-            var user = await _db.SeedUserAsync($"own-{Guid.NewGuid():N}@test.com", "old-pin", UserRole.Parent);
+            var user = await _db.SeedUserAsync($"own-{Guid.NewGuid():N}@test.com", "old-pin", UserRole.Student);
             await CreateUserService().ResetPinAsync(user.Id);
             Assert.NotNull((await _db.Context.Users.AsNoTracking().FirstAsync(u => u.Id == user.Id)).PinEncrypted);
 
@@ -11025,13 +11122,13 @@ namespace iucs.ace.tests
 
             // Two active students in the batch blocks the switch to Individual (which would
             // otherwise bypass BatchService's own one-student-per-Individual-batch rule).
-            var parentProfile = new ParentProfile
+            var studentProfiles = await Task.WhenAll(Enumerable.Range(0, 2).Select(async i => new StudentProfile
             {
-                UserId = (await _db.SeedUserAsync($"cp-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent)).Id,
-            };
-            _db.Context.Add(parentProfile);
-            var children = Enumerable.Range(0, 2)
-                .Select(i => new Child { ParentProfile = parentProfile, FirstName = $"Kid{i}", LastName = "X" })
+                UserId = (await _db.SeedUserAsync($"cp-{i}-{Guid.NewGuid():N}@test.com", "x", UserRole.Student)).Id,
+            }));
+            _db.Context.AddRange(studentProfiles);
+            var children = studentProfiles
+                .Select((p, i) => new Child { StudentProfile = p, FirstName = $"Kid{i}", LastName = "X" })
                 .ToList();
             _db.Context.AddRange(children);
             _db.Context.AddRange(children.Select(c => new BatchEnrollment
@@ -11064,9 +11161,9 @@ namespace iucs.ace.tests
         {
             var (batch, course, futureSession) = await SeedBatchWithSessionAsync(totalSessions: 4);
 
-            var parentUser = await _db.SeedUserAsync($"bs-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            var child = new Child { ParentProfile = parentProfile, FirstName = "Kid", LastName = "X" };
+            var studentUser = await _db.SeedUserAsync($"bs-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            var child = new Child { StudentProfile = studentProfile, FirstName = "Kid", LastName = "X" };
             var plan = new PackagePlan
             {
                 Name = "Monthly",
@@ -11077,7 +11174,7 @@ namespace iucs.ace.tests
             };
             var subscription = new Subscription
             {
-                ParentProfile = parentProfile,
+                StudentProfile = studentProfile,
                 Child = child,
                 PackagePlan = plan,
                 StartDate = DateOnly.FromDateTime(DateTime.UtcNow),
@@ -11093,7 +11190,7 @@ namespace iucs.ace.tests
                 ScheduledEndAtUtc = DateTime.UtcNow.AddDays(-3).AddMinutes(45),
                 Status = SessionStatus.Scheduled,
             };
-            _db.Context.AddRange(parentProfile, child, plan, subscription, pastSession);
+            _db.Context.AddRange(studentProfile, child, plan, subscription, pastSession);
             _db.Context.Add(new BatchEnrollment { BatchId = batch.Id, Child = child, Status = EnrollmentStatus.Active });
             await _db.Context.SaveChangesAsync();
 
@@ -11160,8 +11257,8 @@ namespace iucs.ace.tests
         public async Task DeleteBatch_WithAnActiveStudent_IsRefused()
         {
             var (batch, _, _) = await SeedBatchWithSessionAsync(totalSessions: 4, includeSession: false);
-            var parentUser = await _db.SeedUserAsync($"bd-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var child = new Child { ParentProfile = new ParentProfile { UserId = parentUser.Id }, FirstName = "Kid", LastName = "Y" };
+            var studentUser = await _db.SeedUserAsync($"bd-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var child = new Child { StudentProfile = new StudentProfile { UserId = studentUser.Id }, FirstName = "Kid", LastName = "Y" };
             _db.Context.Add(child);
             _db.Context.Add(new BatchEnrollment { BatchId = batch.Id, Child = child, Status = EnrollmentStatus.Active });
             await _db.Context.SaveChangesAsync();
@@ -11586,11 +11683,11 @@ namespace iucs.ace.tests
             var reports = new ReportsService(_db.UnitOfWork, _notifications);
             var sender = await _db.SeedUserAsync($"sender-{Guid.NewGuid():N}@test.com", "x", UserRole.Admin);
 
-            async Task<ParentProfile> SeedParentWithChildAsync(bool enrol, UserStatus status = UserStatus.Active)
+            async Task<StudentProfile> SeedParentWithChildAsync(bool enrol, UserStatus status = UserStatus.Active)
             {
-                var user = await _db.SeedUserAsync($"be-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent, status);
-                var profile = new ParentProfile { UserId = user.Id };
-                var child = new Child { ParentProfile = profile, FirstName = "Kid", LastName = "X" };
+                var user = await _db.SeedUserAsync($"be-{Guid.NewGuid():N}@test.com", "x", UserRole.Student, status);
+                var profile = new StudentProfile { UserId = user.Id };
+                var child = new Child { StudentProfile = profile, FirstName = "Kid", LastName = "X" };
                 _db.Context.AddRange(profile, child);
                 if (enrol)
                 {
@@ -11651,7 +11748,7 @@ namespace iucs.ace.tests
         public async Task GetEmailHistory_ExcludesBulkEmailCopies_AndFiltersByType()
         {
             var reports = new ReportsService(_db.UnitOfWork, _notifications);
-            var recipient = await _db.SeedUserAsync($"eh-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
+            var recipient = await _db.SeedUserAsync($"eh-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
 
             await _notifications.SendEmailAsync(recipient.Id, recipient.Email, NotificationType.PaymentReminder, "Fee due", "<p>Please pay.</p>");
             await _notifications.SendEmailAsync(recipient.Id, recipient.Email, NotificationType.SessionReminder, "Class soon", "<p>See you soon.</p>");
@@ -11713,11 +11810,11 @@ namespace iucs.ace.tests
             Assert.Null(row.LatestPayoutAmount);
         }
 
-        private async Task<(ParentProfile Parent, User User)> SeedInvoiceOwnerAsync()
+        private async Task<(StudentProfile Parent, User User)> SeedInvoiceOwnerAsync()
         {
-            var parentUser = await _db.SeedUserAsync($"inv-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            _db.Context.Add(parentProfile);
+            var studentUser = await _db.SeedUserAsync($"inv-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            _db.Context.Add(studentProfile);
             if (!await _db.Context.PaymentAccounts.AnyAsync(a => a.DepartmentId == WellKnownDepartments.Phonics))
             {
                 _db.Context.Add(new PaymentAccount
@@ -11730,14 +11827,14 @@ namespace iucs.ace.tests
             }
 
             await _db.Context.SaveChangesAsync();
-            return (parentProfile, parentUser);
+            return (studentProfile, studentUser);
         }
 
-        private async Task<(ParentProfile Parent, Child Child, PackagePlan Plan)> SeedSubscriptionFixtureAsync()
+        private async Task<(StudentProfile Parent, Child Child, PackagePlan Plan)> SeedSubscriptionFixtureAsync()
         {
-            var parentUser = await _db.SeedUserAsync($"sub-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            var child = new Child { ParentProfile = parentProfile, FirstName = "Kid", LastName = "One" };
+            var studentUser = await _db.SeedUserAsync($"sub-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            var child = new Child { StudentProfile = studentProfile, FirstName = "Kid", LastName = "One" };
             var category = new CourseCategory { Name = $"Cat-{Guid.NewGuid():N}", DepartmentId = WellKnownDepartments.Phonics };
             var course = new Course
             {
@@ -11764,9 +11861,9 @@ namespace iucs.ace.tests
                 GatewayProvider = "razorpay",
                 GatewayAccountRef = "ph",
             };
-            _db.Context.AddRange(parentProfile, child, category, course, plan, account);
+            _db.Context.AddRange(studentProfile, child, category, course, plan, account);
             await _db.Context.SaveChangesAsync();
-            return (parentProfile, child, plan);
+            return (studentProfile, child, plan);
         }
 
         /// <summary>
@@ -12273,12 +12370,12 @@ namespace iucs.ace.tests
         {
             var parentEmail = $"lead-{Guid.NewGuid():N}@test.com";
             var (session, booking) = await SeedDemoSessionAsync(parentEmail);
-            var parentUser = await _db.SeedUserAsync(parentEmail, "x", UserRole.Parent);
-            _db.Context.ParentProfiles.Add(new ParentProfile { UserId = parentUser.Id });
+            var studentUser = await _db.SeedUserAsync(parentEmail, "x", UserRole.Student);
+            _db.Context.StudentProfiles.Add(new StudentProfile { UserId = studentUser.Id });
             await _db.Context.SaveChangesAsync();
 
             // Sanity: parent is authorized against the original session before any edit.
-            Assert.True(await CreateSessionService().IsSessionParticipantAsync(session.Id, parentUser.Id));
+            Assert.True(await CreateSessionService().IsSessionParticipantAsync(session.Id, studentUser.Id));
 
             var newStart = session.ScheduledStartAtUtc.AddHours(2);
             var replacement = await CreateSessionService().RescheduleAsync(session.Id, new RescheduleSessionRequest
@@ -12293,12 +12390,12 @@ namespace iucs.ace.tests
             // The actual bug: without the fix, this is the one session id both the teacher's
             // and the parent's own portal now need to agree on -- the parent must be authorized
             // against it too, not just the stale original.
-            Assert.True(await CreateSessionService().IsSessionParticipantAsync(replacement.Id, parentUser.Id));
+            Assert.True(await CreateSessionService().IsSessionParticipantAsync(replacement.Id, studentUser.Id));
 
             // And the parent's own schedule listing has to actually surface the new session --
             // authorization alone doesn't help if their portal never shows them a link to it.
             var schedule = await new ParentPortalService(_db.UnitOfWork).GetScheduleAsync(
-                parentUser.Id, DateTime.UtcNow, DateTime.UtcNow.AddDays(30));
+                studentUser.Id, DateTime.UtcNow, DateTime.UtcNow.AddDays(30));
             Assert.Contains(schedule, s => s.Id == replacement.Id);
         }
 
@@ -12512,10 +12609,10 @@ namespace iucs.ace.tests
             original.MeetingRoomId = "room-original";
             await _db.Context.SaveChangesAsync();
 
-            var parentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var parentProfile = new ParentProfile { UserId = parentUser.Id };
-            var child = new Child { ParentProfile = parentProfile, FirstName = "Kid", LastName = "Stale" };
-            _db.Context.AddRange(parentProfile, child);
+            var studentUser = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var studentProfile = new StudentProfile { UserId = studentUser.Id };
+            var child = new Child { StudentProfile = studentProfile, FirstName = "Kid", LastName = "Stale" };
+            _db.Context.AddRange(studentProfile, child);
             await _db.Context.SaveChangesAsync();
             _db.Context.Add(new BatchEnrollment { BatchId = batch.Id, ChildId = child.Id, Status = EnrollmentStatus.Active });
             await _db.Context.SaveChangesAsync();
@@ -12531,7 +12628,7 @@ namespace iucs.ace.tests
             // The parent's own portal tab still only knows the ORIGINAL id -- it was open
             // before the edit and never reloaded. That's the whole scenario.
             TeacherIsInClassroom(replacement.Id);
-            var join = await CreateSessionService().GetJitsiJoinAsync(original.Id, parentUser.Id);
+            var join = await CreateSessionService().GetJitsiJoinAsync(original.Id, studentUser.Id);
 
             Assert.Equal(replacement.Id, join.SessionId);
             Assert.Equal(replacement.MeetingRoomId, join.Room);
@@ -12539,11 +12636,11 @@ namespace iucs.ace.tests
 
         private ResourceFolderService CreateFolderService() => new(_db.UnitOfWork, _auditLog);
 
-        private async Task<(ParentProfile Profile, User User)> SeedFolderParentAsync()
+        private async Task<(StudentProfile Profile, User User)> SeedFolderParentAsync()
         {
-            var user = await _db.SeedUserAsync($"fp-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var profile = new ParentProfile { UserId = user.Id };
-            _db.Context.ParentProfiles.Add(profile);
+            var user = await _db.SeedUserAsync($"fp-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var profile = new StudentProfile { UserId = user.Id };
+            _db.Context.StudentProfiles.Add(profile);
             await _db.Context.SaveChangesAsync();
             return (profile, user);
         }
@@ -12565,7 +12662,7 @@ namespace iucs.ace.tests
             var file = await SeedFolderFileAsync(worksheets.Id);
             var unshared = await SeedFolderFileAsync(null);
 
-            var parents = new List<(ParentProfile Profile, User User)>();
+            var parents = new List<(StudentProfile Profile, User User)>();
             for (var i = 0; i < 5; i++) parents.Add(await SeedFolderParentAsync());
             var outsider = await SeedFolderParentAsync();
 
@@ -12650,7 +12747,7 @@ namespace iucs.ace.tests
         private async Task<(User User, BatchEnrollment Enrollment)> SeedFolderParentEnrolledAsync(Guid batchId)
         {
             var (profile, user) = await SeedFolderParentAsync();
-            var child = new Child { ParentProfileId = profile.Id, FirstName = "Kid", LastName = "One" };
+            var child = new Child { StudentProfileId = profile.Id, FirstName = "Kid", LastName = "One" };
             _db.Context.Add(child);
             await _db.Context.SaveChangesAsync();
             var enrollment = new BatchEnrollment { BatchId = batchId, ChildId = child.Id, Status = EnrollmentStatus.Active };
@@ -12779,10 +12876,10 @@ namespace iucs.ace.tests
             Assert.Equal(14000, link.Booking.InvoiceAmount);
 
             // The account exists (the invoice needs it) but the parent is NOT sent a login yet.
-            var parentUser = await _db.Context.Users.SingleAsync(u => u.Email == "asha.parent@example.com");
-            Assert.DoesNotContain(_emailSender.Sent, m => m.To == parentUser.Email && (m.Subject.Contains("account is ready") || m.Subject.Contains("login details")));
+            var studentUser = await _db.Context.Users.SingleAsync(u => u.Email == "asha.parent@example.com");
+            Assert.DoesNotContain(_emailSender.Sent, m => m.To == studentUser.Email && (m.Subject.Contains("account is ready") || m.Subject.Contains("login details")));
             // ...and no "invoice issued" email either: they aren't enrolled (or logged in) yet.
-            Assert.DoesNotContain(_emailSender.Sent, m => m.To == parentUser.Email && m.Subject.StartsWith("Invoice "));
+            Assert.DoesNotContain(_emailSender.Sent, m => m.To == studentUser.Email && m.Subject.StartsWith("Invoice "));
 
             // Until the lead is Enrolled the payment-link invoice is exempt from overdue handling,
             // reminders and fee suspension (a family-level invoice would otherwise block a sibling).
@@ -12833,16 +12930,16 @@ namespace iucs.ace.tests
             Assert.Equal(ConversionStatus.ReadyForEnrollment, enrolled.ConversionStatus);
             Assert.NotNull(enrolled.PaymentVerifiedAtUtc);
             Assert.Null(enrolled.IssuedLogin); // an email parent gets their login by email, not WhatsApp
-            var welcome = Assert.Single(_emailSender.Sent, m => m.To == parentUser.Email && m.Subject.Contains("login details"));
-            var pin = await CreateUserService().RevealPinAsync(parentUser.Id);
+            var welcome = Assert.Single(_emailSender.Sent, m => m.To == studentUser.Email && m.Subject.Contains("login details"));
+            var pin = await CreateUserService().RevealPinAsync(studentUser.Id);
             Assert.Contains(pin, welcome.Body);
             Assert.Contains("asha.parent@example.com", welcome.Body);
             Assert.Contains("child", welcome.Body, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("Forgot your PIN", welcome.Body);
 
             // The parent signs in with the emailed PIN, and can't be enrolled twice.
-            var login = await CreateAuthService().LoginAsync(new LoginRequest { Email = parentUser.Email, Pin = pin });
-            Assert.Equal(UserRole.Parent, login.User.Role);
+            var login = await CreateAuthService().LoginAsync(new LoginRequest { Email = studentUser.Email, Pin = pin });
+            Assert.Equal(UserRole.Student, login.User.Role);
             await Assert.ThrowsAsync<DomainValidationException>(() => admission.VerifyAndEnrollAsync(demo.Id));
 
             // The rest of the fee later completes the invoice without disturbing the enrollment.
@@ -12887,18 +12984,20 @@ namespace iucs.ace.tests
 
             Assert.Equal(ConversionStatus.ReadyForEnrollment, enrolled.ConversionStatus);
             Assert.NotNull(enrolled.IssuedLogin);
-            Assert.Equal("9444444444", enrolled.IssuedLogin!.LoginId);
+            // Phone login is retired: even for a no-email family, the login handed to staff is
+            // the account's actual (synthetic) key, not the phone number.
+            Assert.DoesNotContain("@", enrolled.IssuedLogin!.LoginId); // the short form, which signs in below
             Assert.Contains(enrolled.IssuedLogin.TemporaryPin, enrolled.IssuedLogin.WhatsAppMessage);
             Assert.DoesNotContain(_emailSender.Sent, m => m.Subject.Contains("login details")); // nothing emailed
-            var login = await CreateAuthService().LoginAsync(new LoginRequest { Email = "9444444444", Pin = enrolled.IssuedLogin.TemporaryPin });
-            Assert.Equal(UserRole.Parent, login.User.Role);
+            var login = await CreateAuthService().LoginAsync(new LoginRequest { Email = enrolled.IssuedLogin.LoginId, Pin = enrolled.IssuedLogin.TemporaryPin });
+            Assert.Equal(UserRole.Student, login.User.Role);
         }
 
         [Fact]
         public async Task ParentTerms_AreAskedOnlyUntilTheFirstAcceptance()
         {
-            var parent = await _db.SeedUserAsync($"pt-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            _db.Context.Add(new ParentProfile { UserId = parent.Id });
+            var parent = await _db.SeedUserAsync($"pt-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            _db.Context.Add(new StudentProfile { UserId = parent.Id });
             await _db.Context.SaveChangesAsync();
             var portal = new ParentPortalService(_db.UnitOfWork);
 
@@ -12907,17 +13006,17 @@ namespace iucs.ace.tests
             Assert.False(await portal.IsTermsAcceptanceRequiredAsync(parent.Id));
 
             // Idempotent: a later call keeps the original acceptance time.
-            var first = (await _db.Context.ParentProfiles.AsNoTracking().SingleAsync(p => p.UserId == parent.Id)).TermsAcceptedAtUtc;
+            var first = (await _db.Context.StudentProfiles.AsNoTracking().SingleAsync(p => p.UserId == parent.Id)).TermsAcceptedAtUtc;
             await portal.AcceptTermsAsync(parent.Id);
-            Assert.Equal(first, (await _db.Context.ParentProfiles.AsNoTracking().SingleAsync(p => p.UserId == parent.Id)).TermsAcceptedAtUtc);
+            Assert.Equal(first, (await _db.Context.StudentProfiles.AsNoTracking().SingleAsync(p => p.UserId == parent.Id)).TermsAcceptedAtUtc);
         }
 
         [Fact]
         public async Task ParentTerms_AreNotAskedOfExistingParentsWhoHavePaidBefore()
         {
             // Client: T&C only for parents enrolling for the first time, not existing parents.
-            var parent = await _db.SeedUserAsync($"pe-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var profile = new ParentProfile { UserId = parent.Id };
+            var parent = await _db.SeedUserAsync($"pe-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var profile = new StudentProfile { UserId = parent.Id };
             _db.Context.AddRange(profile,
                 new PaymentAccount { Name = "P", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "t", GatewayAccountRef = "p" });
             await _db.Context.SaveChangesAsync();
@@ -12926,22 +13025,22 @@ namespace iucs.ace.tests
 
             var invoice = await CreateBillingService().CreateInvoiceAsync(new CreateInvoiceRequest
             {
-                ParentProfileId = profile.Id, DepartmentId = WellKnownDepartments.Phonics,
+                StudentProfileId = profile.Id, DepartmentId = WellKnownDepartments.Phonics,
                 Amount = 5000, DueDate = DateOnly.FromDateTime(DateTime.UtcNow),
             });
             (await _db.Context.Invoices.SingleAsync(i => i.Id == invoice.Id)).AmountPaid = 2500;
             await _db.Context.SaveChangesAsync();
 
             Assert.False(await portal.IsTermsAcceptanceRequiredAsync(parent.Id)); // existing, has paid
-            Assert.Null((await _db.Context.ParentProfiles.AsNoTracking().SingleAsync(p => p.Id == profile.Id)).TermsAcceptedAtUtc);
+            Assert.Null((await _db.Context.StudentProfiles.AsNoTracking().SingleAsync(p => p.Id == profile.Id)).TermsAcceptedAtUtc);
         }
 
         private async Task<(User Parent, ClassSession Session)> SeedParentOwnedUpcomingClassAsync()
         {
             var (batch, _, session) = await SeedBatchWithSessionAsync(totalSessions: 1); // tomorrow, Scheduled
-            var parent = await _db.SeedUserAsync($"pc-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var profile = new ParentProfile { UserId = parent.Id };
-            var child = new Child { ParentProfile = profile, FirstName = "Izaan", LastName = "A" };
+            var parent = await _db.SeedUserAsync($"pc-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var profile = new StudentProfile { UserId = parent.Id };
+            var child = new Child { StudentProfile = profile, FirstName = "Izaan", LastName = "A" };
             _db.Context.AddRange(profile, child, new BatchEnrollment { BatchId = batch.Id, Child = child, Status = EnrollmentStatus.Active });
             await _db.Context.SaveChangesAsync();
             return (parent, session);
@@ -12973,8 +13072,8 @@ namespace iucs.ace.tests
             // T&C §7: one family = absence only; once every enrolled child has cancelled, the
             // group class itself is cancelled and made up.
             var (parentA, session) = await SeedParentOwnedUpcomingClassAsync();
-            var parentB = await _db.SeedUserAsync($"pg-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var childB = new Child { ParentProfile = new ParentProfile { UserId = parentB.Id }, FirstName = "Mira", LastName = "B" };
+            var parentB = await _db.SeedUserAsync($"pg-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var childB = new Child { StudentProfile = new StudentProfile { UserId = parentB.Id }, FirstName = "Mira", LastName = "B" };
             _db.Context.AddRange(childB, new BatchEnrollment { BatchId = session.BatchId!.Value, Child = childB, Status = EnrollmentStatus.Active });
             await _db.Context.SaveChangesAsync();
             var service = CreateSessionService();
@@ -13024,12 +13123,12 @@ namespace iucs.ace.tests
 
             await Assert.ThrowsAsync<DomainValidationException>(() => service.CancelByParentAsync(parent.Id, session.Id, "   "));
 
-            var stranger = await _db.SeedUserAsync($"pc-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
+            var stranger = await _db.SeedUserAsync($"pc-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
             await Assert.ThrowsAsync<NotFoundException>(() => service.CancelByParentAsync(stranger.Id, session.Id, "No"));
 
             // A second family in the same batch makes it a shared group class.
-            var otherProfile = new ParentProfile { UserId = stranger.Id };
-            var otherChild = new Child { ParentProfile = otherProfile, FirstName = "Other", LastName = "Kid" };
+            var otherProfile = new StudentProfile { UserId = stranger.Id };
+            var otherChild = new Child { StudentProfile = otherProfile, FirstName = "Other", LastName = "Kid" };
             _db.Context.AddRange(otherProfile, otherChild, new BatchEnrollment { BatchId = session.BatchId!.Value, Child = otherChild, Status = EnrollmentStatus.Active });
             await _db.Context.SaveChangesAsync();
             _emailSender.Sent.Clear();
@@ -13134,9 +13233,9 @@ namespace iucs.ace.tests
         [Fact]
         public async Task SupportTickets_ParentRaises_RmIsAlerted_ReplyThreadAndStatusFlow()
         {
-            var parent = await _db.SeedUserAsync($"st-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var profile = new ParentProfile { UserId = parent.Id };
-            var child = new Child { ParentProfile = profile, FirstName = "Izaan", LastName = "A" };
+            var parent = await _db.SeedUserAsync($"st-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var profile = new StudentProfile { UserId = parent.Id };
+            var child = new Child { StudentProfile = profile, FirstName = "Izaan", LastName = "A" };
             var rm = await _db.SeedUserAsync($"rm-{Guid.NewGuid():N}@test.com", "x", UserRole.SubAdmin);
             var otherSubAdmin = await _db.SeedUserAsync($"co-{Guid.NewGuid():N}@test.com", "x", UserRole.SubAdmin);
             _db.Context.AddRange(profile, child, new SubAdminPermission
@@ -13188,7 +13287,7 @@ namespace iucs.ace.tests
         [Fact]
         public async Task SupportTickets_CountsExcludeTicketsHiddenByDeletedParent()
         {
-            var parent = await _db.SeedUserAsync($"st-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
+            var parent = await _db.SeedUserAsync($"st-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
             var service = CreateSupportTicketService();
             await service.CreateAsync(parent.Id, new CreateSupportTicketRequest
             {
@@ -13209,10 +13308,10 @@ namespace iucs.ace.tests
         [Fact]
         public async Task SupportTickets_ParentCannotSeeOrReplyToAnotherFamilysTicket_OrTagSomeoneElsesChild()
         {
-            var owner = await _db.SeedUserAsync($"st-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var stranger = await _db.SeedUserAsync($"st-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var strangerProfile = new ParentProfile { UserId = stranger.Id };
-            var strangersChild = new Child { ParentProfile = strangerProfile, FirstName = "Other", LastName = "Kid" };
+            var owner = await _db.SeedUserAsync($"st-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var stranger = await _db.SeedUserAsync($"st-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var strangerProfile = new StudentProfile { UserId = stranger.Id };
+            var strangersChild = new Child { StudentProfile = strangerProfile, FirstName = "Other", LastName = "Kid" };
             _db.Context.AddRange(strangerProfile, strangersChild);
             await _db.Context.SaveChangesAsync();
             var service = CreateSupportTicketService();
@@ -13244,8 +13343,8 @@ namespace iucs.ace.tests
         {
             var parentEmail = $"pf-{Guid.NewGuid():N}@test.com";
             var (session, booking) = await SeedDemoSessionAsync(parentEmail);
-            var parent = await _db.SeedUserAsync(parentEmail, "x", UserRole.Parent);
-            var stranger = await _db.SeedUserAsync($"pf-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
+            var parent = await _db.SeedUserAsync(parentEmail, "x", UserRole.Student);
+            var stranger = await _db.SeedUserAsync($"pf-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
             var service = CreateParentFeedbackService();
 
             Assert.Empty(await service.GetPendingAsync(parent.Id)); // demo hasn't happened yet
@@ -13265,7 +13364,7 @@ namespace iucs.ace.tests
         {
             var parentEmail = $"pf-{Guid.NewGuid():N}@test.com";
             var (session, booking) = await SeedDemoSessionAsync(parentEmail);
-            var parent = await _db.SeedUserAsync(parentEmail, "x", UserRole.Parent);
+            var parent = await _db.SeedUserAsync(parentEmail, "x", UserRole.Student);
             session.Status = SessionStatus.Completed;
             session.ActualEndAtUtc = DateTime.UtcNow;
             await _db.Context.SaveChangesAsync();
@@ -13292,11 +13391,11 @@ namespace iucs.ace.tests
         public async Task ParentFeedback_CourseCompletion_PromptsWhenBatchCompletes_ForEnrolledParentOnly()
         {
             var (batch, _, _) = await SeedBatchWithSessionAsync(totalSessions: 1, includeSession: false);
-            var parent = await _db.SeedUserAsync($"pf-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var other = await _db.SeedUserAsync($"pf-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var profile = new ParentProfile { UserId = parent.Id };
-            var child = new Child { ParentProfile = profile, FirstName = "Kid", LastName = "Y" };
-            _db.Context.AddRange(profile, child, new ParentProfile { UserId = other.Id });
+            var parent = await _db.SeedUserAsync($"pf-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var other = await _db.SeedUserAsync($"pf-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var profile = new StudentProfile { UserId = parent.Id };
+            var child = new Child { StudentProfile = profile, FirstName = "Kid", LastName = "Y" };
+            _db.Context.AddRange(profile, child, new StudentProfile { UserId = other.Id });
             _db.Context.Add(new BatchEnrollment { BatchId = batch.Id, Child = child, Status = EnrollmentStatus.Active });
             await _db.Context.SaveChangesAsync();
             var service = CreateParentFeedbackService();
@@ -13325,11 +13424,11 @@ namespace iucs.ace.tests
             var teacherUser = await _db.SeedUserAsync($"t-{Guid.NewGuid():N}@test.com", "x", UserRole.Teacher);
             var rm = await _db.SeedUserAsync($"rm-{Guid.NewGuid():N}@test.com", "x", UserRole.SubAdmin);
             var admission = await _db.SeedUserAsync($"ad-{Guid.NewGuid():N}@test.com", "x", UserRole.AdmissionTeam);
-            var parentUser = await _db.SeedUserAsync($"pp-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
-            var lookalikeParent = await _db.SeedUserAsync($"lk-{Guid.NewGuid():N}@test.com", "x", UserRole.Parent);
+            var studentUser = await _db.SeedUserAsync($"pp-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
+            var lookalikeParent = await _db.SeedUserAsync($"lk-{Guid.NewGuid():N}@test.com", "x", UserRole.Student);
             rm.FirstName = "Riya"; rm.LastName = "Menon";
             admission.FirstName = "Arun"; admission.LastName = "Das";
-            parentUser.FirstName = "Pooja"; parentUser.LastName = "Shah";
+            studentUser.FirstName = "Pooja"; studentUser.LastName = "Shah";
             // A parent sharing a staff member's exact name must not be treated as staff.
             lookalikeParent.FirstName = "Arun"; lookalikeParent.LastName = "Das";
             var teacher = new TeacherProfile { UserId = teacherUser.Id };
@@ -13374,7 +13473,7 @@ namespace iucs.ace.tests
             Assert.Equal(folder.Id, stored.FolderId);
 
             var (profile, _) = await SeedFolderParentAsync();
-            _db.Context.ResourceAccesses.Add(new ResourceAccess { ResourceId = stored.Id, ParentProfileId = profile.Id });
+            _db.Context.ResourceAccesses.Add(new ResourceAccess { ResourceId = stored.Id, StudentProfileId = profile.Id });
             await _db.Context.SaveChangesAsync();
 
             await resources.DeleteAsync(stored.Id);

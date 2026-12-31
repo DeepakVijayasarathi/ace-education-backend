@@ -306,7 +306,7 @@ builder.Services
                     var actorAllowed = actor is not null
                         && actor.Status == UserStatus.Active
                         && (actor.Role == UserRole.Admin
-                            || (access.Role == UserRole.Parent
+                            || (access.Role == UserRole.Student
                                 && actor.Permissions.Contains(iucs.ace.application.Common.ViewAsParent.RequiredPermission)));
                     if (!actorAllowed)
                     {

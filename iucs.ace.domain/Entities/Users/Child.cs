@@ -1,17 +1,21 @@
 using System.ComponentModel.DataAnnotations;
 using iucs.ace.domain.Entities.Common;
 using iucs.ace.domain.Enums;
+using Microsoft.EntityFrameworkCore;
 
 namespace iucs.ace.domain.Entities.Users
 {
     /// <summary>
-    /// Student record under a parent account. Children have no login of their own.
+    /// Academic/profile record for a student. One per <see cref="StudentProfile"/> (the unique
+    /// index below), so one per login — a family with several enrolled children has one of
+    /// these, and one login, per child, not one shared account for all of them.
     /// </summary>
+    [Index(nameof(StudentProfileId), IsUnique = true)]
     public class Child : AuditEntity
     {
-        public Guid ParentProfileId { get; set; }
+        public Guid StudentProfileId { get; set; }
 
-        public ParentProfile ParentProfile { get; set; } = null!;
+        public StudentProfile StudentProfile { get; set; } = null!;
 
         [MaxLength(100)]
         public string FirstName { get; set; } = null!;

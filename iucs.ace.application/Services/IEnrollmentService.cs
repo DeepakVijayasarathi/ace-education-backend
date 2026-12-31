@@ -6,17 +6,18 @@ namespace iucs.ace.application.Services
 {
     public interface IEnrollmentService
     {
-        /// <summary>Parent submits (or resubmits after rejection) the mandatory first-login form.</summary>
-        Task<EnrollmentFormDto> SubmitAsync(Guid parentUserId, SubmitEnrollmentFormRequest request, CancellationToken cancellationToken = default);
-
-        Task<IReadOnlyList<EnrollmentFormDto>> ListForParentUserAsync(Guid parentUserId, CancellationToken cancellationToken = default);
+        /// <summary>
+        /// Public, unauthenticated submission (or resubmission after rejection, by FormId) of
+        /// the enrollment form a prospective family fills in before they have any account.
+        /// </summary>
+        Task<EnrollmentFormDto> SubmitAsync(SubmitEnrollmentFormRequest request, CancellationToken cancellationToken = default);
 
         Task<IReadOnlyList<EnrollmentFormDto>> ListAsync(EnrollmentFormStatus? status, CancellationToken cancellationToken = default);
 
         Task<EnrollmentFormDto> GetAsync(Guid id, CancellationToken cancellationToken = default);
 
         /// <summary>Admin edits the submitted answers before approval (approved forms are immutable).</summary>
-        Task<EnrollmentFormDto> UpdateFormDataAsync(Guid id, SubmitEnrollmentFormRequest request, CancellationToken cancellationToken = default);
+        Task<EnrollmentFormDto> UpdateFormDataAsync(Guid id, UpdateEnrollmentFormRequest request, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// Admin review: approval creates the Child record, links it to the form and
@@ -24,7 +25,7 @@ namespace iucs.ace.application.Services
         /// </summary>
         Task<EnrollmentFormDto> ReviewAsync(Guid id, ReviewEnrollmentFormRequest request, CancellationToken cancellationToken = default);
 
-        Task<IReadOnlyList<ChildDto>> ListChildrenForParentUserAsync(Guid parentUserId, CancellationToken cancellationToken = default);
+        Task<IReadOnlyList<ChildDto>> ListChildrenForParentUserAsync(Guid studentUserId, CancellationToken cancellationToken = default);
 
         /// <summary>Admin students directory: every enrolled child with its parent and current course resolved.</summary>
         Task<IReadOnlyList<StudentDto>> ListAllStudentsAsync(CancellationToken cancellationToken = default);
@@ -44,15 +45,6 @@ namespace iucs.ace.application.Services
         /// course (0 classes remaining) but never separately visited that batch to withdraw them.
         /// </summary>
         Task RemoveChildAsync(Guid childId, bool withdrawFromBatches = false, CancellationToken cancellationToken = default);
-
-        /// <summary>
-        /// Row-by-row: each Child is created directly as active (an admin-operated bulk data
-        /// path, so this deliberately skips the parent-submitted EnrollmentForm approval step —
-        /// see UsersController.BulkImportStudents). Columns: ParentEmail (must match an existing
-        /// Parent account — no parent is ever created here), StudentFullName, DateOfBirth
-        /// (YYYY-MM-DD, optional), AcademicLevel (optional).
-        /// </summary>
-        Task<BulkImportResult> BulkImportStudentsAsync(Stream file, string fileName, CancellationToken cancellationToken = default);
 
         Task<string> ExportStudentsCsvAsync(CancellationToken cancellationToken = default);
     }

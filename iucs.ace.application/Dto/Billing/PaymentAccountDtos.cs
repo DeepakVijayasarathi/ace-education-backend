@@ -75,7 +75,7 @@ namespace iucs.ace.application.Dto.Billing
     {
         /// <summary>The parent's user account id (resolved to the parent profile server-side).</summary>
         [Required]
-        public Guid ParentUserId { get; set; }
+        public Guid StudentUserId { get; set; }
 
         [Required]
         public Guid PaymentAccountId { get; set; }

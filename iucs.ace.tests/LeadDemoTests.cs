@@ -385,7 +385,7 @@ namespace iucs.ace.tests
             var billing = new BillingService(_uow, _audit, new FakePaymentGateway(), _notifications, _db.CurrentUser, new FakeBulkFileReader(), new FakeInvoicePdfGenerator());
             var batches = new BatchService(_uow, _audit, _notifications);
             var admission = new ManualAdmissionService(_uow, _demos, _users,
-                new EnrollmentService(_uow, _audit, billing, batches, new FakeBulkFileReader()), billing, batches, _audit,
+                new EnrollmentService(_uow, _audit, billing, batches, _users), billing, batches, _audit,
                 new ConfigurationBuilder().Build(), NullLogger<ManualAdmissionService>.Instance);
 
             var admitted = await admission.AdmitAsync(booking.Id, new ManualAdmissionRequest
@@ -656,7 +656,7 @@ namespace iucs.ace.tests
         {
             var user = await _db.SeedUserAsync("ravi@test.com", "x");
             user.Phone = "9876543210";
-            _db.Context.Add(new ParentProfile { UserId = user.Id });
+            _db.Context.Add(new StudentProfile { UserId = user.Id });
             await _db.Context.SaveChangesAsync();
             await new UserDeletionService(_uow, _audit, new StudentRecordsTests.MemoryStorage()).DeleteParentAsync(user.Id, Guid.NewGuid());
         }

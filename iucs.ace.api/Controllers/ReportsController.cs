@@ -159,7 +159,7 @@ namespace iucs.ace.api.Controllers
 
         /// <summary>A parent's reply to one Bulk Email they received.</summary>
         [HttpPost("bulk-email/{recipientId:guid}/reply")]
-        [Authorize(Roles = nameof(UserRole.Parent))]
+        [Authorize(Roles = nameof(UserRole.Student))]
         public async Task<IActionResult> ReplyToBulkEmail(
             Guid recipientId,
             ReplyToBulkEmailRequest request,

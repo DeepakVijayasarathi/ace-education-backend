@@ -121,7 +121,7 @@ namespace iucs.ace.api.Services
                         await billingService.CreateInvoiceAsync(
                             new CreateInvoiceRequest
                             {
-                                ParentProfileId = subscription.ParentProfileId,
+                                StudentProfileId = subscription.StudentProfileId,
                                 ChildId = subscription.ChildId,
                                 SubscriptionId = subscription.Id,
                                 CourseId = subscription.PackagePlan.CourseId,
@@ -239,7 +239,7 @@ namespace iucs.ace.api.Services
                 var overdueInvoices = await unitOfWork.Repository<Invoice>().Query()
                     .Where(i => i.Status == InvoiceStatus.Overdue && i.DueDate <= suspensionCutoff
                                 && !admissionExempt.Contains(i.Id))
-                    .Select(i => new { i.ParentProfileId, i.ChildId, i.Id, i.InvoiceNumber })
+                    .Select(i => new { i.StudentProfileId, i.ChildId, i.Id, i.InvoiceNumber })
                     .ToListAsync(cancellationToken);
 
                 // Client rule: never suspend while the child still has a paid class to come -- only
@@ -279,20 +279,20 @@ namespace iucs.ace.api.Services
                 // without this the very next hourly cycle saw the same still-overdue invoice as
                 // "uncovered" and silently re-suspended the account the admin just restored,
                 // repeating every hour until the invoice was actually paid off.
-                var overdueParentIds = overdueInvoices.Select(o => o.ParentProfileId).Distinct().ToList();
+                var overdueParentIds = overdueInvoices.Select(o => o.StudentProfileId).Distinct().ToList();
                 var overdueInvoiceIds = overdueInvoices.Select(o => o.Id).Distinct().ToList();
                 var existingSuspensions = await unitOfWork.Repository<FeeSuspension>().Query()
-                    .Where(s => overdueParentIds.Contains(s.ParentProfileId)
+                    .Where(s => overdueParentIds.Contains(s.StudentProfileId)
                         && (s.Status == SuspensionStatus.Active
                             || (s.Status == SuspensionStatus.Lifted && s.InvoiceId != null && overdueInvoiceIds.Contains(s.InvoiceId.Value))))
-                    .Select(s => new { s.ParentProfileId, s.ChildId, s.Status, s.InvoiceId, s.AutoRestored })
+                    .Select(s => new { s.StudentProfileId, s.ChildId, s.Status, s.InvoiceId, s.AutoRestored })
                     .ToListAsync(cancellationToken);
 
                 // Caught live: NotificationType.FeeSuspension existed in the enum with zero templates
                 // using it -- a parent's access got cut off here with no warning or explanation at
                 // all; they'd only find out by trying to access something and being blocked.
-                var newlySuspended = new List<(Guid ParentProfileId, string InvoiceNumber)>();
-                foreach (var group in overdueInvoices.GroupBy(o => new { o.ParentProfileId, o.ChildId }))
+                var newlySuspended = new List<(Guid StudentProfileId, string InvoiceNumber)>();
+                foreach (var group in overdueInvoices.GroupBy(o => new { o.StudentProfileId, o.ChildId }))
                 {
                     var first = group.First();
 
@@ -302,7 +302,7 @@ namespace iucs.ace.api.Services
                     // invoice -- an admin restore shouldn't waive a *different*, newer overdue bill.
                     // Only an admin's lift waives it; a system lift (paid classes were left) doesn't.
                     var alreadyCovered = existingSuspensions.Any(s =>
-                        s.ParentProfileId == group.Key.ParentProfileId
+                        s.StudentProfileId == group.Key.StudentProfileId
                         && (s.ChildId == null || s.ChildId == group.Key.ChildId)
                         && (s.Status == SuspensionStatus.Active || (s.InvoiceId == first.Id && !s.AutoRestored)));
                     if (alreadyCovered)
@@ -313,14 +313,14 @@ namespace iucs.ace.api.Services
                     await unitOfWork.Repository<FeeSuspension>().AddAsync(
                         new FeeSuspension
                         {
-                            ParentProfileId = group.Key.ParentProfileId,
+                            StudentProfileId = group.Key.StudentProfileId,
                             ChildId = group.Key.ChildId,
                             InvoiceId = first.Id,
                             Reason = "Automatic suspension: invoice overdue.",
                             SuspendedAtUtc = now,
                         },
                         cancellationToken);
-                    newlySuspended.Add((group.Key.ParentProfileId, first.InvoiceNumber));
+                    newlySuspended.Add((group.Key.StudentProfileId, first.InvoiceNumber));
                     suspendedCount++;
                 }
 
@@ -329,8 +329,8 @@ namespace iucs.ace.api.Services
                     await unitOfWork.SaveChangesAsync(cancellationToken);
 
                     var notifications = scope.ServiceProvider.GetRequiredService<INotificationService>();
-                    var suspendedParentIds = newlySuspended.Select(s => s.ParentProfileId).ToList();
-                    var suspendedParentUsers = await unitOfWork.Repository<ParentProfile>().Query()
+                    var suspendedParentIds = newlySuspended.Select(s => s.StudentProfileId).ToList();
+                    var suspendedParentUsers = await unitOfWork.Repository<StudentProfile>().Query()
                         .Where(p => suspendedParentIds.Contains(p.Id))
                         .Select(p => new { p.Id, p.User })
                         .ToDictionaryAsync(p => p.Id, p => p.User, cancellationToken);
@@ -350,7 +350,7 @@ namespace iucs.ace.api.Services
                         }
                         catch (Exception ex) when (ex is not OperationCanceledException)
                         {
-                            _logger.LogWarning(ex, "Fee suspension notice failed for parent {ParentProfileId}; continuing with the rest of the batch.", parentProfileId);
+                            _logger.LogWarning(ex, "Fee suspension notice failed for parent {StudentProfileId}; continuing with the rest of the batch.", parentProfileId);
                         }
                     }
                 }
@@ -461,7 +461,7 @@ namespace iucs.ace.api.Services
 
             var admissionExempt = await AdmissionInvoices.ExemptFromOverdueHandlingAsync(unitOfWork, cancellationToken);
             var dueInvoices = await unitOfWork.Repository<Invoice>().Query()
-                .Include(i => i.ParentProfile).ThenInclude(p => p.User)
+                .Include(i => i.StudentProfile).ThenInclude(p => p.User)
                 .Where(i => (i.Status == InvoiceStatus.Pending || i.Status == InvoiceStatus.PartiallyPaid || i.Status == InvoiceStatus.Overdue)
                             && i.DueDate <= reminderWindow
                             && !admissionExempt.Contains(i.Id))
@@ -480,7 +480,7 @@ namespace iucs.ace.api.Services
                 // reminder. This runs once a day, so a lost send waits a full day.
                 try
                 {
-                    var user = invoice.ParentProfile.User;
+                    var user = invoice.StudentProfile.User;
                     var outstanding = invoice.Amount - invoice.AmountPaid;
                     var templateKey = invoice.Status == InvoiceStatus.Overdue
                         ? "payment-reminder-overdue"

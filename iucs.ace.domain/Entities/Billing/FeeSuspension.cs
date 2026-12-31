@@ -14,12 +14,12 @@ namespace iucs.ace.domain.Entities.Billing
     /// suspension covers every child on the account instead. Access is restored
     /// automatically on payment or by admin approval.
     /// </summary>
-    [Index(nameof(ParentProfileId), nameof(Status))]
+    [Index(nameof(StudentProfileId), nameof(Status))]
     public class FeeSuspension : AuditEntity
     {
-        public Guid ParentProfileId { get; set; }
+        public Guid StudentProfileId { get; set; }
 
-        public ParentProfile ParentProfile { get; set; } = null!;
+        public StudentProfile StudentProfile { get; set; } = null!;
 
         /// <summary>Null = applies to every child on the account (the triggering invoice had no specific child).</summary>
         public Guid? ChildId { get; set; }

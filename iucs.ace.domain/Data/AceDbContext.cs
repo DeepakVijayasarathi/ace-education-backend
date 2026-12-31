@@ -33,7 +33,7 @@ namespace iucs.ace.domain.Data
 
         // Users & access control
         public DbSet<User> Users => Set<User>();
-        public DbSet<ParentProfile> ParentProfiles => Set<ParentProfile>();
+        public DbSet<StudentProfile> StudentProfiles => Set<StudentProfile>();
         public DbSet<TeacherProfile> TeacherProfiles => Set<TeacherProfile>();
         public DbSet<Child> Children => Set<Child>();
         public DbSet<ChildSchedulePreference> ChildSchedulePreferences => Set<ChildSchedulePreference>();

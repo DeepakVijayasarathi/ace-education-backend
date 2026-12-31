@@ -23,14 +23,14 @@ namespace iucs.ace.tests
 
         private async Task<(Child Child, Invoice Invoice)> SeedInvoiceAsync(decimal amount = 1000m)
         {
-            var user = await _db.SeedUserAsync("p@test.com", "x", UserRole.Parent);
-            var child = new Child { ParentProfile = new ParentProfile { UserId = user.Id }, FirstName = "Asha", LastName = "Rao" };
+            var user = await _db.SeedUserAsync("p@test.com", "x", UserRole.Student);
+            var child = new Child { StudentProfile = new StudentProfile { UserId = user.Id }, FirstName = "Asha", LastName = "Rao" };
             var account = new PaymentAccount { Name = "A", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "test", GatewayAccountRef = "ref" };
             _db.Context.AddRange(child, account);
             var invoice = new Invoice
             {
                 InvoiceNumber = "INV-1",
-                ParentProfile = child.ParentProfile,
+                StudentProfile = child.StudentProfile,
                 ChildId = child.Id,
                 PaymentAccount = account,
                 DepartmentId = WellKnownDepartments.Phonics,
@@ -84,7 +84,7 @@ namespace iucs.ace.tests
             var invoice = new Invoice
             {
                 InvoiceNumber = "INV-2",
-                ParentProfileId = seeded.ParentProfileId,
+                StudentProfileId = seeded.StudentProfileId,
                 ChildId = child.Id,
                 PaymentAccountId = seeded.PaymentAccountId,
                 DepartmentId = seeded.DepartmentId,
@@ -162,7 +162,7 @@ namespace iucs.ace.tests
         {
             var admin = await _db.SeedUserAsync("a@test.com", "x", UserRole.Admin);
             var teacher = await _db.SeedUserAsync("t@test.com", "x", UserRole.Teacher);
-            var parent = await _db.SeedUserAsync("p2@test.com", "x", UserRole.Parent);
+            var parent = await _db.SeedUserAsync("p2@test.com", "x", UserRole.Student);
             var service = new StaffAttendanceService(_db.UnitOfWork, Audit);
             var date = Today.AddDays(-1);
             SaveStaffAttendanceRequest Mark(Guid userId, StaffAttendanceStatus status) =>

@@ -36,7 +36,7 @@ namespace iucs.ace.application.Common
             {
                 UserRole.Admin => "Admin",
                 UserRole.Teacher => "Teacher",
-                UserRole.Parent => "Parent",
+                UserRole.Student => "Parent",
                 UserRole.AdmissionTeam => "Admission team",
                 UserRole.SubAdmin => user.RoleDefinition?.DisplayName ?? "Staff",
                 _ => user.Role.ToString(),

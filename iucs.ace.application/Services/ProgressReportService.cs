@@ -24,7 +24,7 @@ namespace iucs.ace.application.Services
 
         private IQueryable<ProgressReport> BaseQuery() =>
             _unitOfWork.Repository<ProgressReport>().Query()
-                .Include(r => r.Child).ThenInclude(c => c.ParentProfile).ThenInclude(p => p.User);
+                .Include(r => r.Child).ThenInclude(c => c.StudentProfile).ThenInclude(p => p.User);
 
         public async Task<IReadOnlyList<ProgressReportDto>> ListAsync(
             int? year,
@@ -59,7 +59,7 @@ namespace iucs.ace.application.Services
             // A parent only ever sees reports that have actually been sent — a draft is
             // internal working content until staff finish and send it.
             var reports = await BaseQuery()
-                .Where(r => r.Child.ParentProfile.User.Id == userId && r.Status == ProgressReportStatus.Sent)
+                .Where(r => r.Child.StudentProfile.User.Id == userId && r.Status == ProgressReportStatus.Sent)
                 .OrderByDescending(r => r.PeriodYear).ThenByDescending(r => r.PeriodMonth)
                 .ToListAsync(cancellationToken);
             return reports.Select(r => r.ToDto()).ToList();
@@ -113,7 +113,7 @@ namespace iucs.ace.application.Services
 
             var period = $"{dto.PeriodYear}-{dto.PeriodMonth:D2}";
             await _notificationService.SendTemplatedEmailAsync(
-                dto.ParentUserId,
+                dto.StudentUserId,
                 dto.ParentEmail,
                 NotificationType.PerformanceSummary,
                 "progress-report",

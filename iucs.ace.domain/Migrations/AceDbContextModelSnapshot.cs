@@ -575,13 +575,24 @@ namespace iucs.ace.domain.Migrations
                         .HasColumnType("text")
                         .HasColumnName("form_data_json");
 
+                    b.Property<string>("GuardianEmail")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)")
+                        .HasColumnName("guardian_email");
+
+                    b.Property<string>("GuardianName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("guardian_name");
+
+                    b.Property<string>("GuardianPhone")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("guardian_phone");
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean")
                         .HasColumnName("is_deleted");
-
-                    b.Property<Guid>("ParentProfileId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("parent_profile_id");
 
                     b.Property<DateTime?>("ReviewedAtUtc")
                         .HasColumnType("timestamp with time zone")
@@ -596,6 +607,10 @@ namespace iucs.ace.domain.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)")
                         .HasColumnName("status");
+
+                    b.Property<Guid?>("StudentProfileId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("student_profile_id");
 
                     b.Property<DateTime?>("SubmittedAtUtc")
                         .HasColumnType("timestamp with time zone")
@@ -620,11 +635,11 @@ namespace iucs.ace.domain.Migrations
                         .HasDatabaseName("ix_enrollment_forms_demo_booking_id")
                         .HasFilter("\"is_deleted\" = FALSE");
 
-                    b.HasIndex("ParentProfileId")
-                        .HasDatabaseName("ix_enrollment_forms_parent_profile_id");
-
                     b.HasIndex("Status")
                         .HasDatabaseName("ix_enrollment_forms_status");
+
+                    b.HasIndex("StudentProfileId")
+                        .HasDatabaseName("ix_enrollment_forms_student_profile_id");
 
                     b.ToTable("enrollment_forms");
                 });
@@ -1571,13 +1586,13 @@ namespace iucs.ace.domain.Migrations
                         .HasColumnType("character varying(64)")
                         .HasColumnName("kind");
 
-                    b.Property<Guid>("ParentUserId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("parent_user_id");
-
                     b.Property<int>("Rating")
                         .HasColumnType("integer")
                         .HasColumnName("rating");
+
+                    b.Property<Guid>("StudentUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("student_user_id");
 
                     b.Property<DateTime>("SubmittedAtUtc")
                         .HasColumnType("timestamp with time zone")
@@ -1598,8 +1613,8 @@ namespace iucs.ace.domain.Migrations
                         .HasDatabaseName("ix_parent_feedbacks_demo_booking_id")
                         .HasFilter("\"is_deleted\" = FALSE");
 
-                    b.HasIndex("ParentUserId")
-                        .HasDatabaseName("ix_parent_feedbacks_parent_user_id");
+                    b.HasIndex("StudentUserId")
+                        .HasDatabaseName("ix_parent_feedbacks_student_user_id");
 
                     b.HasIndex("BatchId", "ChildId")
                         .IsUnique()
@@ -2432,10 +2447,6 @@ namespace iucs.ace.domain.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("lifted_at_utc");
 
-                    b.Property<Guid>("ParentProfileId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("parent_profile_id");
-
                     b.Property<string>("Reason")
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)")
@@ -2446,6 +2457,10 @@ namespace iucs.ace.domain.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)")
                         .HasColumnName("status");
+
+                    b.Property<Guid>("StudentProfileId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("student_profile_id");
 
                     b.Property<DateTime>("SuspendedAtUtc")
                         .HasColumnType("timestamp with time zone")
@@ -2468,8 +2483,8 @@ namespace iucs.ace.domain.Migrations
                     b.HasIndex("InvoiceId")
                         .HasDatabaseName("ix_fee_suspensions_invoice_id");
 
-                    b.HasIndex("ParentProfileId", "Status")
-                        .HasDatabaseName("ix_fee_suspensions_parent_profile_id_status");
+                    b.HasIndex("StudentProfileId", "Status")
+                        .HasDatabaseName("ix_fee_suspensions_student_profile_id_status");
 
                     b.ToTable("fee_suspensions");
                 });
@@ -2552,10 +2567,6 @@ namespace iucs.ace.domain.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("paid_at_utc");
 
-                    b.Property<Guid>("ParentProfileId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("parent_profile_id");
-
                     b.Property<Guid>("PaymentAccountId")
                         .HasColumnType("uuid")
                         .HasColumnName("payment_account_id");
@@ -2574,6 +2585,10 @@ namespace iucs.ace.domain.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)")
                         .HasColumnName("status");
+
+                    b.Property<Guid>("StudentProfileId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("student_profile_id");
 
                     b.Property<Guid?>("SubscriptionId")
                         .HasColumnType("uuid")
@@ -2607,11 +2622,11 @@ namespace iucs.ace.domain.Migrations
                     b.HasIndex("IssuedAtUtc")
                         .HasDatabaseName("ix_invoices_issued_at_utc");
 
-                    b.HasIndex("ParentProfileId")
-                        .HasDatabaseName("ix_invoices_parent_profile_id");
-
                     b.HasIndex("PaymentAccountId")
                         .HasDatabaseName("ix_invoices_payment_account_id");
+
+                    b.HasIndex("StudentProfileId")
+                        .HasDatabaseName("ix_invoices_student_profile_id");
 
                     b.HasIndex("SubscriptionId")
                         .HasDatabaseName("ix_invoices_subscription_id");
@@ -3312,10 +3327,6 @@ namespace iucs.ace.domain.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("package_plan_id");
 
-                    b.Property<Guid>("ParentProfileId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("parent_profile_id");
-
                     b.Property<decimal?>("PriceOverride")
                         .HasPrecision(12, 2)
                         .HasColumnType("numeric(12,2)")
@@ -3331,6 +3342,10 @@ namespace iucs.ace.domain.Migrations
                         .HasColumnType("character varying(64)")
                         .HasColumnName("status");
 
+                    b.Property<Guid>("StudentProfileId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("student_profile_id");
+
                     b.Property<DateTime?>("UpdatedAtUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("updated_at_utc");
@@ -3345,8 +3360,8 @@ namespace iucs.ace.domain.Migrations
                     b.HasIndex("PackagePlanId")
                         .HasDatabaseName("ix_subscriptions_package_plan_id");
 
-                    b.HasIndex("ParentProfileId")
-                        .HasDatabaseName("ix_subscriptions_parent_profile_id");
+                    b.HasIndex("StudentProfileId")
+                        .HasDatabaseName("ix_subscriptions_student_profile_id");
 
                     b.HasIndex("ChildId", "PackagePlanId")
                         .IsUnique()
@@ -3596,13 +3611,13 @@ namespace iucs.ace.domain.Migrations
                         .HasColumnType("character varying(4000)")
                         .HasColumnName("message");
 
-                    b.Property<Guid>("ParentUserId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("parent_user_id");
-
                     b.Property<DateTime>("RepliedAtUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("replied_at_utc");
+
+                    b.Property<Guid>("StudentUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("student_user_id");
 
                     b.Property<DateTime?>("UpdatedAtUtc")
                         .HasColumnType("timestamp with time zone")
@@ -3616,8 +3631,8 @@ namespace iucs.ace.domain.Migrations
                         .HasDatabaseName("ix_bulk_email_replies_bulk_email_recipient_id")
                         .HasFilter("\"is_deleted\" = FALSE");
 
-                    b.HasIndex("ParentUserId")
-                        .HasDatabaseName("ix_bulk_email_replies_parent_user_id");
+                    b.HasIndex("StudentUserId")
+                        .HasDatabaseName("ix_bulk_email_replies_student_user_id");
 
                     b.ToTable("bulk_email_replies");
                 });
@@ -4114,10 +4129,6 @@ namespace iucs.ace.domain.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("last_activity_at_utc");
 
-                    b.Property<Guid>("ParentUserId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("parent_user_id");
-
                     b.Property<DateTime?>("ResolvedAtUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("resolved_at_utc");
@@ -4127,6 +4138,10 @@ namespace iucs.ace.domain.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)")
                         .HasColumnName("status");
+
+                    b.Property<Guid>("StudentUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("student_user_id");
 
                     b.Property<string>("Subject")
                         .IsRequired()
@@ -4148,11 +4163,11 @@ namespace iucs.ace.domain.Migrations
                     b.HasIndex("ChildId")
                         .HasDatabaseName("ix_support_tickets_child_id");
 
-                    b.HasIndex("ParentUserId", "LastActivityAtUtc")
-                        .HasDatabaseName("ix_support_tickets_parent_user_id_last_activity_at_utc");
-
                     b.HasIndex("Status", "LastActivityAtUtc")
                         .HasDatabaseName("ix_support_tickets_status_last_activity_at_utc");
+
+                    b.HasIndex("StudentUserId", "LastActivityAtUtc")
+                        .HasDatabaseName("ix_support_tickets_student_user_id_last_activity_at_utc");
 
                     b.ToTable("support_tickets");
                 });
@@ -5543,13 +5558,13 @@ namespace iucs.ace.domain.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("is_deleted");
 
-                    b.Property<Guid>("ParentProfileId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("parent_profile_id");
-
                     b.Property<Guid>("ResourceId")
                         .HasColumnType("uuid")
                         .HasColumnName("resource_id");
+
+                    b.Property<Guid>("StudentProfileId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("student_profile_id");
 
                     b.Property<DateTime?>("UpdatedAtUtc")
                         .HasColumnType("timestamp with time zone")
@@ -5562,12 +5577,12 @@ namespace iucs.ace.domain.Migrations
                     b.HasKey("Id")
                         .HasName("pk_resource_accesses");
 
-                    b.HasIndex("ParentProfileId")
-                        .HasDatabaseName("ix_resource_accesses_parent_profile_id");
+                    b.HasIndex("StudentProfileId")
+                        .HasDatabaseName("ix_resource_accesses_student_profile_id");
 
-                    b.HasIndex("ResourceId", "ParentProfileId")
+                    b.HasIndex("ResourceId", "StudentProfileId")
                         .IsUnique()
-                        .HasDatabaseName("ix_resource_accesses_resource_id_parent_profile_id")
+                        .HasDatabaseName("ix_resource_accesses_resource_id_student_profile_id")
                         .HasFilter("\"is_deleted\" = FALSE");
 
                     b.ToTable("resource_accesses");
@@ -5700,9 +5715,9 @@ namespace iucs.ace.domain.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("is_deleted");
 
-                    b.Property<Guid>("ParentProfileId")
+                    b.Property<Guid>("StudentProfileId")
                         .HasColumnType("uuid")
-                        .HasColumnName("parent_profile_id");
+                        .HasColumnName("student_profile_id");
 
                     b.Property<DateTime?>("UpdatedAtUtc")
                         .HasColumnType("timestamp with time zone")
@@ -5711,12 +5726,12 @@ namespace iucs.ace.domain.Migrations
                     b.HasKey("Id")
                         .HasName("pk_resource_folder_accesses");
 
-                    b.HasIndex("ParentProfileId")
-                        .HasDatabaseName("ix_resource_folder_accesses_parent_profile_id");
+                    b.HasIndex("StudentProfileId")
+                        .HasDatabaseName("ix_resource_folder_accesses_student_profile_id");
 
-                    b.HasIndex("FolderId", "ParentProfileId")
+                    b.HasIndex("FolderId", "StudentProfileId")
                         .IsUnique()
-                        .HasDatabaseName("ix_resource_folder_accesses_folder_id_parent_profile_id")
+                        .HasDatabaseName("ix_resource_folder_accesses_folder_id_student_profile_id")
                         .HasFilter("\"is_deleted\" = FALSE");
 
                     b.ToTable("resource_folder_accesses");
@@ -6706,14 +6721,14 @@ namespace iucs.ace.domain.Migrations
                         .HasColumnType("character varying(100)")
                         .HasColumnName("last_name");
 
-                    b.Property<Guid>("ParentProfileId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("parent_profile_id");
-
                     b.Property<string>("RmNotes")
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)")
                         .HasColumnName("rm_notes");
+
+                    b.Property<Guid>("StudentProfileId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("student_profile_id");
 
                     b.Property<DateTime?>("UpdatedAtUtc")
                         .HasColumnType("timestamp with time zone")
@@ -6726,8 +6741,10 @@ namespace iucs.ace.domain.Migrations
                     b.HasKey("Id")
                         .HasName("pk_children");
 
-                    b.HasIndex("ParentProfileId")
-                        .HasDatabaseName("ix_children_parent_profile_id");
+                    b.HasIndex("StudentProfileId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_children_student_profile_id")
+                        .HasFilter("\"is_deleted\" = FALSE");
 
                     b.ToTable("children");
                 });
@@ -6831,69 +6848,6 @@ namespace iucs.ace.domain.Migrations
                         .HasDatabaseName("ix_child_schedule_preferences_course_id");
 
                     b.ToTable("child_schedule_preferences");
-                });
-
-            modelBuilder.Entity("iucs.ace.domain.Entities.Users.ParentProfile", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid")
-                        .HasColumnName("id");
-
-                    b.Property<string>("Address")
-                        .HasMaxLength(500)
-                        .HasColumnType("character varying(500)")
-                        .HasColumnName("address");
-
-                    b.Property<DateTime>("CreatedAtUtc")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("created_at_utc");
-
-                    b.Property<DateTime?>("DeletedAtUtc")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("deleted_at_utc");
-
-                    b.Property<bool>("EnrollmentFormCompleted")
-                        .HasColumnType("boolean")
-                        .HasColumnName("enrollment_form_completed");
-
-                    b.Property<bool>("IsDeleted")
-                        .HasColumnType("boolean")
-                        .HasColumnName("is_deleted");
-
-                    b.Property<Guid?>("PaymentAccountId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("payment_account_id");
-
-                    b.Property<string>("ReferralCode")
-                        .HasMaxLength(12)
-                        .HasColumnType("character varying(12)")
-                        .HasColumnName("referral_code");
-
-                    b.Property<DateTime?>("TermsAcceptedAtUtc")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("terms_accepted_at_utc");
-
-                    b.Property<DateTime?>("UpdatedAtUtc")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("updated_at_utc");
-
-                    b.Property<Guid>("UserId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("user_id");
-
-                    b.HasKey("Id")
-                        .HasName("pk_parent_profiles");
-
-                    b.HasIndex("PaymentAccountId")
-                        .HasDatabaseName("ix_parent_profiles_payment_account_id");
-
-                    b.HasIndex("UserId")
-                        .IsUnique()
-                        .HasDatabaseName("ix_parent_profiles_user_id")
-                        .HasFilter("\"is_deleted\" = FALSE");
-
-                    b.ToTable("parent_profiles");
                 });
 
             modelBuilder.Entity("iucs.ace.domain.Entities.Users.PermissionModuleDefinition", b =>
@@ -7296,6 +7250,84 @@ namespace iucs.ace.domain.Migrations
                         .HasDatabaseName("ix_staff_leave_requests_user_id_start_date");
 
                     b.ToTable("staff_leave_requests");
+                });
+
+            modelBuilder.Entity("iucs.ace.domain.Entities.Users.StudentProfile", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Address")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("address");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<DateTime?>("DeletedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("deleted_at_utc");
+
+                    b.Property<bool>("EnrollmentFormCompleted")
+                        .HasColumnType("boolean")
+                        .HasColumnName("enrollment_form_completed");
+
+                    b.Property<string>("GuardianEmail")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)")
+                        .HasColumnName("guardian_email");
+
+                    b.Property<string>("GuardianName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("guardian_name");
+
+                    b.Property<string>("GuardianPhone")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("guardian_phone");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_deleted");
+
+                    b.Property<Guid?>("PaymentAccountId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("payment_account_id");
+
+                    b.Property<string>("ReferralCode")
+                        .HasMaxLength(12)
+                        .HasColumnType("character varying(12)")
+                        .HasColumnName("referral_code");
+
+                    b.Property<DateTime?>("TermsAcceptedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("terms_accepted_at_utc");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at_utc");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_student_profiles");
+
+                    b.HasIndex("PaymentAccountId")
+                        .HasDatabaseName("ix_student_profiles_payment_account_id");
+
+                    b.HasIndex("UserId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_student_profiles_user_id")
+                        .HasFilter("\"is_deleted\" = FALSE");
+
+                    b.ToTable("student_profiles");
                 });
 
             modelBuilder.Entity("iucs.ace.domain.Entities.Users.SubAdminPermission", b =>
@@ -8327,18 +8359,17 @@ namespace iucs.ace.domain.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("fk_enrollment_forms_demo_bookings_demo_booking_id");
 
-                    b.HasOne("iucs.ace.domain.Entities.Users.ParentProfile", "ParentProfile")
+                    b.HasOne("iucs.ace.domain.Entities.Users.StudentProfile", "StudentProfile")
                         .WithMany()
-                        .HasForeignKey("ParentProfileId")
+                        .HasForeignKey("StudentProfileId")
                         .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired()
-                        .HasConstraintName("fk_enrollment_forms_parent_profiles_parent_profile_id");
+                        .HasConstraintName("fk_enrollment_forms_student_profiles_student_profile_id");
 
                     b.Navigation("Child");
 
                     b.Navigation("DemoBooking");
 
-                    b.Navigation("ParentProfile");
+                    b.Navigation("StudentProfile");
                 });
 
             modelBuilder.Entity("iucs.ace.domain.Entities.Academics.LeaveAllowance", b =>
@@ -8534,12 +8565,12 @@ namespace iucs.ace.domain.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("fk_parent_feedbacks_demo_bookings_demo_booking_id");
 
-                    b.HasOne("iucs.ace.domain.Entities.Users.User", "ParentUser")
+                    b.HasOne("iucs.ace.domain.Entities.Users.User", "StudentUser")
                         .WithMany()
-                        .HasForeignKey("ParentUserId")
+                        .HasForeignKey("StudentUserId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
-                        .HasConstraintName("fk_parent_feedbacks_users_parent_user_id");
+                        .HasConstraintName("fk_parent_feedbacks_users_student_user_id");
 
                     b.Navigation("Batch");
 
@@ -8547,7 +8578,7 @@ namespace iucs.ace.domain.Migrations
 
                     b.Navigation("DemoBooking");
 
-                    b.Navigation("ParentUser");
+                    b.Navigation("StudentUser");
                 });
 
             modelBuilder.Entity("iucs.ace.domain.Entities.Admission.StoreInquiry", b =>
@@ -8624,18 +8655,18 @@ namespace iucs.ace.domain.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("fk_fee_suspensions_invoices_invoice_id");
 
-                    b.HasOne("iucs.ace.domain.Entities.Users.ParentProfile", "ParentProfile")
+                    b.HasOne("iucs.ace.domain.Entities.Users.StudentProfile", "StudentProfile")
                         .WithMany()
-                        .HasForeignKey("ParentProfileId")
+                        .HasForeignKey("StudentProfileId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
-                        .HasConstraintName("fk_fee_suspensions_parent_profiles_parent_profile_id");
+                        .HasConstraintName("fk_fee_suspensions_student_profiles_student_profile_id");
 
                     b.Navigation("Child");
 
                     b.Navigation("Invoice");
 
-                    b.Navigation("ParentProfile");
+                    b.Navigation("StudentProfile");
                 });
 
             modelBuilder.Entity("iucs.ace.domain.Entities.Billing.Invoice", b =>
@@ -8659,19 +8690,19 @@ namespace iucs.ace.domain.Migrations
                         .IsRequired()
                         .HasConstraintName("fk_invoices_departments_department_id");
 
-                    b.HasOne("iucs.ace.domain.Entities.Users.ParentProfile", "ParentProfile")
-                        .WithMany()
-                        .HasForeignKey("ParentProfileId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired()
-                        .HasConstraintName("fk_invoices_parent_profiles_parent_profile_id");
-
                     b.HasOne("iucs.ace.domain.Entities.Billing.PaymentAccount", "PaymentAccount")
                         .WithMany()
                         .HasForeignKey("PaymentAccountId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_invoices_payment_accounts_payment_account_id");
+
+                    b.HasOne("iucs.ace.domain.Entities.Users.StudentProfile", "StudentProfile")
+                        .WithMany()
+                        .HasForeignKey("StudentProfileId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_invoices_student_profiles_student_profile_id");
 
                     b.HasOne("iucs.ace.domain.Entities.Billing.Subscription", "Subscription")
                         .WithMany()
@@ -8685,9 +8716,9 @@ namespace iucs.ace.domain.Migrations
 
                     b.Navigation("Department");
 
-                    b.Navigation("ParentProfile");
-
                     b.Navigation("PaymentAccount");
+
+                    b.Navigation("StudentProfile");
 
                     b.Navigation("Subscription");
                 });
@@ -8788,18 +8819,18 @@ namespace iucs.ace.domain.Migrations
                         .IsRequired()
                         .HasConstraintName("fk_subscriptions_package_plans_package_plan_id");
 
-                    b.HasOne("iucs.ace.domain.Entities.Users.ParentProfile", "ParentProfile")
+                    b.HasOne("iucs.ace.domain.Entities.Users.StudentProfile", "StudentProfile")
                         .WithMany()
-                        .HasForeignKey("ParentProfileId")
+                        .HasForeignKey("StudentProfileId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
-                        .HasConstraintName("fk_subscriptions_parent_profiles_parent_profile_id");
+                        .HasConstraintName("fk_subscriptions_student_profiles_student_profile_id");
 
                     b.Navigation("Child");
 
                     b.Navigation("PackagePlan");
 
-                    b.Navigation("ParentProfile");
+                    b.Navigation("StudentProfile");
                 });
 
             modelBuilder.Entity("iucs.ace.domain.Entities.Communication.BulkEmailBlast", b =>
@@ -8852,16 +8883,16 @@ namespace iucs.ace.domain.Migrations
                         .IsRequired()
                         .HasConstraintName("fk_bulk_email_replies_bulk_email_recipients_bulk_email_recipie");
 
-                    b.HasOne("iucs.ace.domain.Entities.Users.User", "ParentUser")
+                    b.HasOne("iucs.ace.domain.Entities.Users.User", "StudentUser")
                         .WithMany()
-                        .HasForeignKey("ParentUserId")
+                        .HasForeignKey("StudentUserId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
-                        .HasConstraintName("fk_bulk_email_replies_users_parent_user_id");
+                        .HasConstraintName("fk_bulk_email_replies_users_student_user_id");
 
                     b.Navigation("BulkEmailRecipient");
 
-                    b.Navigation("ParentUser");
+                    b.Navigation("StudentUser");
                 });
 
             modelBuilder.Entity("iucs.ace.domain.Entities.Communication.ChatEscalation", b =>
@@ -8944,16 +8975,16 @@ namespace iucs.ace.domain.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("fk_support_tickets_children_child_id");
 
-                    b.HasOne("iucs.ace.domain.Entities.Users.User", "ParentUser")
+                    b.HasOne("iucs.ace.domain.Entities.Users.User", "StudentUser")
                         .WithMany()
-                        .HasForeignKey("ParentUserId")
+                        .HasForeignKey("StudentUserId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
-                        .HasConstraintName("fk_support_tickets_users_parent_user_id");
+                        .HasConstraintName("fk_support_tickets_users_student_user_id");
 
                     b.Navigation("Child");
 
-                    b.Navigation("ParentUser");
+                    b.Navigation("StudentUser");
                 });
 
             modelBuilder.Entity("iucs.ace.domain.Entities.Communication.SupportTicketMessage", b =>
@@ -9159,13 +9190,6 @@ namespace iucs.ace.domain.Migrations
 
             modelBuilder.Entity("iucs.ace.domain.Entities.Resources.ResourceAccess", b =>
                 {
-                    b.HasOne("iucs.ace.domain.Entities.Users.ParentProfile", "ParentProfile")
-                        .WithMany()
-                        .HasForeignKey("ParentProfileId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired()
-                        .HasConstraintName("fk_resource_accesses_parent_profiles_parent_profile_id");
-
                     b.HasOne("iucs.ace.domain.Entities.Resources.Resource", "Resource")
                         .WithMany()
                         .HasForeignKey("ResourceId")
@@ -9173,9 +9197,16 @@ namespace iucs.ace.domain.Migrations
                         .IsRequired()
                         .HasConstraintName("fk_resource_accesses_resources_resource_id");
 
-                    b.Navigation("ParentProfile");
+                    b.HasOne("iucs.ace.domain.Entities.Users.StudentProfile", "StudentProfile")
+                        .WithMany()
+                        .HasForeignKey("StudentProfileId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_resource_accesses_student_profiles_student_profile_id");
 
                     b.Navigation("Resource");
+
+                    b.Navigation("StudentProfile");
                 });
 
             modelBuilder.Entity("iucs.ace.domain.Entities.Resources.ResourceBatchVisibility", b =>
@@ -9219,16 +9250,16 @@ namespace iucs.ace.domain.Migrations
                         .IsRequired()
                         .HasConstraintName("fk_resource_folder_accesses_resource_folders_folder_id");
 
-                    b.HasOne("iucs.ace.domain.Entities.Users.ParentProfile", "ParentProfile")
+                    b.HasOne("iucs.ace.domain.Entities.Users.StudentProfile", "StudentProfile")
                         .WithMany()
-                        .HasForeignKey("ParentProfileId")
+                        .HasForeignKey("StudentProfileId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
-                        .HasConstraintName("fk_resource_folder_accesses_parent_profiles_parent_profile_id");
+                        .HasConstraintName("fk_resource_folder_accesses_student_profiles_student_profile_id");
 
                     b.Navigation("Folder");
 
-                    b.Navigation("ParentProfile");
+                    b.Navigation("StudentProfile");
                 });
 
             modelBuilder.Entity("iucs.ace.domain.Entities.Resources.ResourceFolderBatchAccess", b =>
@@ -9433,14 +9464,14 @@ namespace iucs.ace.domain.Migrations
 
             modelBuilder.Entity("iucs.ace.domain.Entities.Users.Child", b =>
                 {
-                    b.HasOne("iucs.ace.domain.Entities.Users.ParentProfile", "ParentProfile")
-                        .WithMany("Children")
-                        .HasForeignKey("ParentProfileId")
+                    b.HasOne("iucs.ace.domain.Entities.Users.StudentProfile", "StudentProfile")
+                        .WithOne("Child")
+                        .HasForeignKey("iucs.ace.domain.Entities.Users.Child", "StudentProfileId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
-                        .HasConstraintName("fk_children_parent_profiles_parent_profile_id");
+                        .HasConstraintName("fk_children_student_profiles_student_profile_id");
 
-                    b.Navigation("ParentProfile");
+                    b.Navigation("StudentProfile");
                 });
 
             modelBuilder.Entity("iucs.ace.domain.Entities.Users.ChildSchedulePreference", b =>
@@ -9461,26 +9492,6 @@ namespace iucs.ace.domain.Migrations
                     b.Navigation("Child");
 
                     b.Navigation("Course");
-                });
-
-            modelBuilder.Entity("iucs.ace.domain.Entities.Users.ParentProfile", b =>
-                {
-                    b.HasOne("iucs.ace.domain.Entities.Billing.PaymentAccount", "PaymentAccount")
-                        .WithMany()
-                        .HasForeignKey("PaymentAccountId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .HasConstraintName("fk_parent_profiles_payment_accounts_payment_account_id");
-
-                    b.HasOne("iucs.ace.domain.Entities.Users.User", "User")
-                        .WithOne("ParentProfile")
-                        .HasForeignKey("iucs.ace.domain.Entities.Users.ParentProfile", "UserId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired()
-                        .HasConstraintName("fk_parent_profiles_users_user_id");
-
-                    b.Navigation("PaymentAccount");
-
-                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("iucs.ace.domain.Entities.Users.PinResetToken", b =>
@@ -9515,6 +9526,26 @@ namespace iucs.ace.domain.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_staff_leave_requests_users_user_id");
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("iucs.ace.domain.Entities.Users.StudentProfile", b =>
+                {
+                    b.HasOne("iucs.ace.domain.Entities.Billing.PaymentAccount", "PaymentAccount")
+                        .WithMany()
+                        .HasForeignKey("PaymentAccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_student_profiles_payment_accounts_payment_account_id");
+
+                    b.HasOne("iucs.ace.domain.Entities.Users.User", "User")
+                        .WithOne("StudentProfile")
+                        .HasForeignKey("iucs.ace.domain.Entities.Users.StudentProfile", "UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_student_profiles_users_user_id");
+
+                    b.Navigation("PaymentAccount");
 
                     b.Navigation("User");
                 });
@@ -9648,19 +9679,19 @@ namespace iucs.ace.domain.Migrations
                     b.Navigation("Options");
                 });
 
-            modelBuilder.Entity("iucs.ace.domain.Entities.Users.ParentProfile", b =>
-                {
-                    b.Navigation("Children");
-                });
-
             modelBuilder.Entity("iucs.ace.domain.Entities.Users.RoleDefinition", b =>
                 {
                     b.Navigation("Permissions");
                 });
 
+            modelBuilder.Entity("iucs.ace.domain.Entities.Users.StudentProfile", b =>
+                {
+                    b.Navigation("Child");
+                });
+
             modelBuilder.Entity("iucs.ace.domain.Entities.Users.User", b =>
                 {
-                    b.Navigation("ParentProfile");
+                    b.Navigation("StudentProfile");
 
                     b.Navigation("TeacherProfile");
                 });

@@ -28,8 +28,8 @@ namespace iucs.ace.application.Services
     /// <summary>
     /// "Admit manually" after a demo, for parents who share nothing by email and want it all on
     /// WhatsApp. The counselor enters what the parent's own enrollment form would have held and
-    /// this runs the normal pipeline on their behalf — parent account (mobile-number login when
-    /// there's no email), an enrollment form approved through EnrollmentService.ReviewAsync (so
+    /// this runs the normal pipeline on their behalf — a student account (a system-generated
+    /// login key when there's no email), an enrollment form approved through EnrollmentService.ReviewAsync (so
     /// child, subscription/first invoice and batch seat happen exactly as a regular approval),
     /// then a payment link. The demo moves to PaymentPending and flips to Enrolled once the
     /// invoice is fully paid (BillingService.ApplyPaymentToInvoiceAsync).
@@ -99,8 +99,24 @@ namespace iucs.ace.application.Services
                 throw new DomainValidationException("This demo has already been admitted.");
             }
 
-            var loginEmail = ParentLogin.ResolveLoginEmail(request.ParentEmail, request.ParentPhone);
             var phone = string.IsNullOrWhiteSpace(request.ParentPhone) ? null : request.ParentPhone.Trim();
+            string loginEmail;
+            if (!string.IsNullOrWhiteSpace(request.ParentEmail))
+            {
+                loginEmail = ParentLogin.ResolveLoginEmail(request.ParentEmail, request.ParentPhone);
+            }
+            else if (ParentLogin.IsPlaceholderEmail(booking.ParentEmail))
+            {
+                // Retry of an earlier no-email attempt: reuse the key already minted for it,
+                // not a fresh one that would silently orphan that attempt's account.
+                loginEmail = booking.ParentEmail;
+            }
+            else
+            {
+                // No real email: a fresh, unique login, never one derived from (and so shared
+                // by) the guardian's phone -- siblings don't get the same login.
+                loginEmail = StudentLogin.GenerateLoginKey();
+            }
             if (request.ChildDateOfBirth > DateOnly.FromDateTime(DateTime.UtcNow))
             {
                 throw new DomainValidationException("Child's date of birth cannot be in the future.");
@@ -163,24 +179,11 @@ namespace iucs.ace.application.Services
             _unitOfWork.Repository<DemoBooking>().Update(booking);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-            // Parent account: reuse by login key; a phone-only parent may also already exist
-            // under a real email with this same mobile number (e.g. a sibling's admission).
+            // Parent account: reuse by exact login key only (a retry of this same admission, or
+            // a real email already on file) -- never by a shared guardian phone, which no longer
+            // identifies a single account now that siblings can share one.
             var parent = await _unitOfWork.Repository<User>().Query()
                 .FirstOrDefaultAsync(u => u.Email == loginEmail, cancellationToken);
-            if (parent is null && ParentLogin.IsPlaceholderEmail(loginEmail))
-            {
-                var normalizedPhone = ParentLogin.NormalizePhone(phone)!;
-                var lastFour = normalizedPhone[^4..];
-                var samePhone = (await _unitOfWork.Repository<User>().Query()
-                        .Where(u => u.Role == UserRole.Parent && u.Phone != null && u.Phone.Contains(lastFour))
-                        .ToListAsync(cancellationToken))
-                    .Where(u => ParentLogin.NormalizePhone(u.Phone) == normalizedPhone)
-                    .ToList();
-                if (samePhone.Count == 1)
-                {
-                    parent = samePhone[0];
-                }
-            }
 
             string? temporaryPin = null;
             if (parent is null)
@@ -193,7 +196,7 @@ namespace iucs.ace.application.Services
                         FirstName = nameParts[0],
                         LastName = nameParts.Length > 1 ? nameParts[1] : string.Empty,
                         Phone = phone,
-                        Role = UserRole.Parent,
+                        Role = UserRole.Student,
                     },
                     cancellationToken);
                 parent = await _unitOfWork.Repository<User>().Query()
@@ -202,20 +205,12 @@ namespace iucs.ace.application.Services
                 // the parent their PIN on WhatsApp (no email will carry it).
                 temporaryPin = await _userService.RevealPinAsync(parent.Id, cancellationToken);
             }
-            else if (parent.Role != UserRole.Parent)
+            else if (parent.Role != UserRole.Student)
             {
-                throw new DomainValidationException("That email/mobile number belongs to a staff account, not a parent.");
-            }
-            else if (booking.ParentEmail != parent.Email)
-            {
-                // Found by mobile number under their real email: the demo must carry the
-                // account's own key or the parent portal won't link it to them.
-                booking.ParentEmail = parent.Email;
-                _unitOfWork.Repository<DemoBooking>().Update(booking);
-                await _unitOfWork.SaveChangesAsync(cancellationToken);
+                throw new DomainValidationException("That email belongs to a staff account, not a parent.");
             }
 
-            var parentProfile = await _unitOfWork.Repository<ParentProfile>().Query()
+            var studentProfile = await _unitOfWork.Repository<StudentProfile>().Query()
                 .FirstOrDefaultAsync(p => p.UserId == parent.Id, cancellationToken)
                 ?? throw new DomainValidationException("This parent account has no parent profile.");
 
@@ -240,7 +235,7 @@ namespace iucs.ace.application.Services
                     await _billingService.CreateSubscriptionAsync(
                         new CreateSubscriptionRequest
                         {
-                            ParentProfileId = parentProfile.Id,
+                            StudentProfileId = studentProfile.Id,
                             ChildId = childId,
                             PackagePlanId = plan.Id,
                             StartDate = DateOnly.FromDateTime(DateTime.UtcNow),
@@ -264,7 +259,7 @@ namespace iucs.ace.application.Services
                 {
                     form = new EnrollmentForm
                     {
-                        ParentProfileId = parentProfile.Id,
+                        StudentProfileId = studentProfile.Id,
                         DemoBookingId = booking.Id,
                         Status = EnrollmentFormStatus.Submitted,
                         SubmittedAtUtc = DateTime.UtcNow,
@@ -308,7 +303,7 @@ namespace iucs.ace.application.Services
                 await _billingService.CreateInvoiceAsync(
                     new CreateInvoiceRequest
                     {
-                        ParentProfileId = parentProfile.Id,
+                        StudentProfileId = studentProfile.Id,
                         ChildId = childId,
                         CourseId = course.Id,
                         DepartmentId = course.DepartmentId,
@@ -327,7 +322,7 @@ namespace iucs.ace.application.Services
             string? paymentLinkError = null;
             var amountDue = invoice is null ? 0 : invoice.Amount - invoice.AmountPaid;
             if (invoice is not null && amountDue > 0
-                && await TermsRule.IsAcceptanceRequiredAsync(_unitOfWork, parentProfile, cancellationToken))
+                && await TermsRule.IsAcceptanceRequiredAsync(_unitOfWork, studentProfile, cancellationToken))
             {
                 // A first-time parent must see the Terms & Conditions before paying (reported live:
                 // the raw gateway link let a new parent pay without them) -- so the link is the
@@ -368,14 +363,17 @@ namespace iucs.ace.application.Services
                 await _unitOfWork.SaveChangesAsync(cancellationToken);
             }
 
-            var loginId = ParentLogin.IsPlaceholderEmail(parent.Email) ? (phone ?? parent.Phone ?? string.Empty) : parent.Email;
+            // Phone login is retired: even for a no-email family, the exact key (their
+            // User.Email -- synthetic if they gave no real address) is what must be typed in,
+            // so it's what's shown here, never the phone number.
+            var loginId = StudentLogin.DisplayId(parent.Email);
             var loginUrl = (_configuration["Frontend:BaseUrl"] ?? "http://localhost:5173").TrimEnd('/') + "/login";
             var currency = invoice?.Currency ?? "INR";
 
             return new ManualAdmissionResultDto
             {
                 Booking = await _demoBookingService.GetAsync(booking.Id, cancellationToken),
-                ParentUserId = parent.Id,
+                StudentUserId = parent.Id,
                 ChildId = childId,
                 LoginId = loginId,
                 TemporaryPin = temporaryPin,

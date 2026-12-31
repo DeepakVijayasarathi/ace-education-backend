@@ -42,12 +42,12 @@ namespace iucs.ace.api.Controllers
         }
 
         [HttpGet("{certificateId:guid}/pdf")]
-        [Authorize(Roles = $"{Office},{nameof(UserRole.Parent)}")]
+        [Authorize(Roles = $"{Office},{nameof(UserRole.Student)}")]
         public async Task<IActionResult> Pdf(
             Guid certificateId, [FromServices] IAcademicPdfGenerator pdf, CancellationToken cancellationToken)
         {
             if (AssessmentAccess.SubAdminLacks(User, PermissionAction.View)) return Forbid();
-            Guid? parent = User.IsInRole(nameof(UserRole.Parent)) ? AssessmentAccess.Id(User) : null;
+            Guid? parent = User.IsInRole(nameof(UserRole.Student)) ? AssessmentAccess.Id(User) : null;
             var certificate = await _certificates.GetAsync(certificateId, parent, cancellationToken);
             return File(pdf.Certificate(certificate), "application/pdf", $"certificate-{certificate.Code}.pdf");
         }

@@ -1,4 +1,3 @@
-using System.Security.Claims;
 using System.Text;
 using iucs.ace.api.Auth;
 using iucs.ace.application.Dto.Enrollment;
@@ -20,24 +19,18 @@ namespace iucs.ace.api.Controllers
             _enrollmentService = enrollmentService;
         }
 
-        /// <summary>Mandatory first-login enrollment form submission by the parent.</summary>
+        /// <summary>
+        /// Public enrollment form submission — a prospective family with no account yet. There is
+        /// nothing to authenticate against; admission reviews and approves it (see Review), which
+        /// is what creates the student's own login.
+        /// </summary>
         [HttpPost]
-        [Authorize(Roles = nameof(UserRole.Parent))]
+        [AllowAnonymous]
         public async Task<ActionResult<EnrollmentFormDto>> Submit(
             SubmitEnrollmentFormRequest request,
             CancellationToken cancellationToken)
         {
-            var userId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
-            return Ok(await _enrollmentService.SubmitAsync(userId, request, cancellationToken));
-        }
-
-        /// <summary>The parent's own submissions and their review state.</summary>
-        [HttpGet("mine")]
-        [Authorize(Roles = nameof(UserRole.Parent))]
-        public async Task<ActionResult<IReadOnlyList<EnrollmentFormDto>>> Mine(CancellationToken cancellationToken)
-        {
-            var userId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
-            return Ok(await _enrollmentService.ListForParentUserAsync(userId, cancellationToken));
+            return Ok(await _enrollmentService.SubmitAsync(request, cancellationToken));
         }
 
         // Gated on Admission, not UserManagement: enrollment submissions carry raw
@@ -53,7 +46,11 @@ namespace iucs.ace.api.Controllers
             return Ok(await _enrollmentService.ListAsync(status, cancellationToken));
         }
 
-        /// <summary>Approval creates the Child record and unlocks the parent dashboard.</summary>
+        /// <summary>
+        /// Approval creates the student's own login (if none exists yet) and the Child record,
+        /// and unlocks the portal (EnrollmentFormCompleted). Optionally sends the new login +
+        /// PIN over the reviewer's chosen channel.
+        /// </summary>
         [HttpPost("{id:guid}/review")]
         [HasPermission(PermissionModule.Admission, PermissionAction.Approve)]
         public async Task<ActionResult<EnrollmentFormDto>> Review(
@@ -69,7 +66,7 @@ namespace iucs.ace.api.Controllers
         [HasPermission(PermissionModule.Admission, PermissionAction.Edit)]
         public async Task<ActionResult<EnrollmentFormDto>> Update(
             Guid id,
-            SubmitEnrollmentFormRequest request,
+            UpdateEnrollmentFormRequest request,
             CancellationToken cancellationToken)
         {
             return Ok(await _enrollmentService.UpdateFormDataAsync(id, request, cancellationToken));

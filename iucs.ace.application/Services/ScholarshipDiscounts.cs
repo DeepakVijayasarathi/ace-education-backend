@@ -40,7 +40,7 @@ namespace iucs.ace.application.Services
 
             // Only the billed family's own child can lower their invoice.
             var ownChild = await unitOfWork.Repository<Child>()
-                .ExistsAsync(c => c.Id == childId && c.ParentProfileId == invoice.ParentProfileId, cancellationToken);
+                .ExistsAsync(c => c.Id == childId && c.StudentProfileId == invoice.StudentProfileId, cancellationToken);
             if (!ownChild)
             {
                 return;

@@ -13,7 +13,7 @@ namespace iucs.ace.application.Services
     public interface IStudentHomeService
     {
         /// <summary>One child's own stars and badges; only for that child's parent.</summary>
-        Task<StudentStarsDto> GetStarsAsync(Guid parentUserId, Guid childId, CancellationToken cancellationToken = default);
+        Task<StudentStarsDto> GetStarsAsync(Guid studentUserId, Guid childId, CancellationToken cancellationToken = default);
     }
 
     public class StudentHomeService : IStudentHomeService
@@ -22,10 +22,10 @@ namespace iucs.ace.application.Services
 
         public StudentHomeService(IUnitOfWork unitOfWork) => _unitOfWork = unitOfWork;
 
-        public async Task<StudentStarsDto> GetStarsAsync(Guid parentUserId, Guid childId, CancellationToken cancellationToken = default)
+        public async Task<StudentStarsDto> GetStarsAsync(Guid studentUserId, Guid childId, CancellationToken cancellationToken = default)
         {
             var child = await _unitOfWork.Repository<Child>().Query()
-                .FirstOrDefaultAsync(c => c.Id == childId && c.ParentProfile.UserId == parentUserId, cancellationToken)
+                .FirstOrDefaultAsync(c => c.Id == childId && c.StudentProfile.UserId == studentUserId, cancellationToken)
                 ?? throw new NotFoundException(nameof(Child), childId);
 
             var name = $"{child.FirstName} {child.LastName}".Trim();

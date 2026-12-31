@@ -54,7 +54,7 @@ namespace iucs.ace.application.Dto.Resources
     /// <summary>A parent a folder is currently shared with.</summary>
     public class ResourceFolderAccessDto
     {
-        public Guid ParentProfileId { get; set; }
+        public Guid StudentProfileId { get; set; }
 
         public string ParentName { get; set; } = null!;
 

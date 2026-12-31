@@ -60,18 +60,18 @@ namespace iucs.ace.application.Services
             return ToPreviewDto($"{child.FirstName} {child.LastName}".Trim(), items);
         }
 
-        public async Task<DataDeletionPreviewDto> PreviewParentDeletionAsync(Guid parentUserId, CancellationToken cancellationToken = default)
+        public async Task<DataDeletionPreviewDto> PreviewParentDeletionAsync(Guid studentUserId, CancellationToken cancellationToken = default)
         {
-            var (user, parentProfile) = await LoadParentAsync(parentUserId, cancellationToken);
+            var (user, studentProfile) = await LoadParentAsync(studentUserId, cancellationToken);
             var childIds = await _unitOfWork.Repository<Child>().Query()
-                .Where(c => c.ParentProfileId == parentProfile.Id).Select(c => c.Id).ToListAsync(cancellationToken);
+                .Where(c => c.StudentProfileId == studentProfile.Id).Select(c => c.Id).ToListAsync(cancellationToken);
 
             var items = new List<(string Table, string Label, int Count)>();
             foreach (var childId in childIds)
             {
-                items.AddRange(await RunChildCascadeAsync(childId, dryRun: true, Guid.Empty, "Parent", parentUserId, Guid.Empty, cancellationToken));
+                items.AddRange(await RunChildCascadeAsync(childId, dryRun: true, Guid.Empty, "Parent", studentUserId, Guid.Empty, cancellationToken));
             }
-            items.AddRange(await RunParentOnlyCascadeAsync(parentUserId, parentProfile.Id, dryRun: true, Guid.Empty, Guid.Empty, cancellationToken));
+            items.AddRange(await RunParentOnlyCascadeAsync(studentUserId, studentProfile.Id, dryRun: true, Guid.Empty, Guid.Empty, cancellationToken));
 
             // Multiple children each contribute their own "Invoice"/"BatchEnrollment"/... rows —
             // the popup shows one combined count per table for the whole family, not one block
@@ -107,12 +107,12 @@ namespace iucs.ace.application.Services
             await _fileStorage.DeleteStoredFilesAsync(fileKeys, _logger);
         }
 
-        public async Task DeleteParentAsync(Guid parentUserId, Guid deletedByUserId, CancellationToken cancellationToken = default)
+        public async Task DeleteParentAsync(Guid studentUserId, Guid deletedByUserId, CancellationToken cancellationToken = default)
         {
-            var (user, parentProfile) = await LoadParentAsync(parentUserId, cancellationToken);
+            var (user, studentProfile) = await LoadParentAsync(studentUserId, cancellationToken);
             var parentName = $"{user.FirstName} {user.LastName}".Trim();
             var childIds = await _unitOfWork.Repository<Child>().Query()
-                .Where(c => c.ParentProfileId == parentProfile.Id).Select(c => c.Id).ToListAsync(cancellationToken);
+                .Where(c => c.StudentProfileId == studentProfile.Id).Select(c => c.Id).ToListAsync(cancellationToken);
             var fileKeys = await DocumentKeysAsync(childIds, cancellationToken);
 
             await _unitOfWork.ExecuteInSerializableTransactionAsync(async token =>
@@ -120,12 +120,12 @@ namespace iucs.ace.application.Services
                 var batchId = Guid.NewGuid();
                 foreach (var childId in childIds)
                 {
-                    await RunChildCascadeAsync(childId, dryRun: false, batchId, "Parent", parentUserId, deletedByUserId, token);
+                    await RunChildCascadeAsync(childId, dryRun: false, batchId, "Parent", studentUserId, deletedByUserId, token);
                 }
-                await RunParentOnlyCascadeAsync(parentUserId, parentProfile.Id, dryRun: false, batchId, deletedByUserId, token);
+                await RunParentOnlyCascadeAsync(studentUserId, studentProfile.Id, dryRun: false, batchId, deletedByUserId, token);
 
                 await _auditLog.StageAsync(
-                    AuditAction.Delete, nameof(User), parentUserId.ToString(),
+                    AuditAction.Delete, nameof(User), studentUserId.ToString(),
                     changesJson: $"{{\"hardDelete\":true,\"deletionBatchId\":\"{batchId}\",\"name\":\"{EscapeForJson(parentName)}\",\"childrenDeleted\":{childIds.Count}}}",
                     cancellationToken: token);
 
@@ -166,17 +166,17 @@ namespace iucs.ace.application.Services
             await repository.ExecuteHardDeleteAsync(l => remove.Contains(l.Id), cancellationToken);
         }
 
-        private async Task<(User User, ParentProfile ParentProfile)> LoadParentAsync(Guid userId, CancellationToken cancellationToken)
+        private async Task<(User User, StudentProfile StudentProfile)> LoadParentAsync(Guid userId, CancellationToken cancellationToken)
         {
             var user = await _unitOfWork.Repository<User>().GetByIdAsync(userId, cancellationToken)
                 ?? throw new NotFoundException(nameof(User), userId);
-            if (user.Role != UserRole.Parent)
+            if (user.Role != UserRole.Student)
             {
                 throw new DomainValidationException("Hard delete is only available for Parent and Student accounts.");
             }
-            var parentProfile = await _unitOfWork.Repository<ParentProfile>().FirstOrDefaultAsync(p => p.UserId == userId, cancellationToken)
+            var studentProfile = await _unitOfWork.Repository<StudentProfile>().FirstOrDefaultAsync(p => p.UserId == userId, cancellationToken)
                 ?? throw new DomainValidationException("This account has no parent profile to delete.");
-            return (user, parentProfile);
+            return (user, studentProfile);
         }
 
         private static DataDeletionPreviewDto ToPreviewDto(string targetName, IEnumerable<(string Table, string Label, int Count)> items) => new()
@@ -284,7 +284,7 @@ namespace iucs.ace.application.Services
         /// Everything that belongs to the Parent account itself, not to any specific child:
         /// family-level invoices/fee suspensions (ChildId null), enrollment forms submitted
         /// before a child record existed, resource access grants, notifications, chat/floating-
-        /// note history, short links, bulk-email records — then the ParentProfile and User rows
+        /// note history, short links, bulk-email records — then the StudentProfile and User rows
         /// themselves. Call after every child has already gone through
         /// <see cref="RunChildCascadeAsync"/>.
         /// </summary>
@@ -303,7 +303,7 @@ namespace iucs.ace.application.Services
 
             // Family-level invoices (no specific child) and their own payment/refund trail.
             var invoiceIds = await _unitOfWork.Repository<Invoice>().Query()
-                .Where(i => i.ParentProfileId == parentProfileId && i.ChildId == null).Select(i => i.Id).ToListAsync(cancellationToken);
+                .Where(i => i.StudentProfileId == parentProfileId && i.ChildId == null).Select(i => i.Id).ToListAsync(cancellationToken);
             if (invoiceIds.Count > 0)
             {
                 var txnIds = await _unitOfWork.Repository<PaymentTransaction>().Query()
@@ -320,16 +320,16 @@ namespace iucs.ace.application.Services
                 await Track<Invoice>(i => invoiceIds.Contains(i.Id), "Invoice", "Invoices");
             }
 
-            await Track<EnrollmentForm>(f => f.ParentProfileId == parentProfileId && f.ChildId == null, "EnrollmentForm", "Enrollment forms");
+            await Track<EnrollmentForm>(f => f.StudentProfileId == parentProfileId && f.ChildId == null, "EnrollmentForm", "Enrollment forms");
             // Family-wide fee suspension (no specific child) -- see RunChildCascadeAsync's own note.
-            await Track<FeeSuspension>(f => f.ParentProfileId == parentProfileId && f.ChildId == null, "FeeSuspension", "Fee suspensions");
-            await Track<ResourceAccess>(r => r.ParentProfileId == parentProfileId, "ResourceAccess", "Resource access grants");
-            await Track<ResourceFolderAccess>(r => r.ParentProfileId == parentProfileId, "ResourceFolderAccess", "Resource folder access grants");
-            await Track<ParentFeedback>(f => f.ParentUserId == userId, "ParentFeedback", "Parent feedback");
+            await Track<FeeSuspension>(f => f.StudentProfileId == parentProfileId && f.ChildId == null, "FeeSuspension", "Fee suspensions");
+            await Track<ResourceAccess>(r => r.StudentProfileId == parentProfileId, "ResourceAccess", "Resource access grants");
+            await Track<ResourceFolderAccess>(r => r.StudentProfileId == parentProfileId, "ResourceFolderAccess", "Resource folder access grants");
+            await Track<ParentFeedback>(f => f.StudentUserId == userId, "ParentFeedback", "Parent feedback");
             var ticketIds = await _unitOfWork.Repository<SupportTicket>().Query().IgnoreQueryFilters()
-                .Where(t => t.ParentUserId == userId).Select(t => t.Id).ToListAsync(cancellationToken);
+                .Where(t => t.StudentUserId == userId).Select(t => t.Id).ToListAsync(cancellationToken);
             await Track<SupportTicketMessage>(m => ticketIds.Contains(m.SupportTicketId) || m.AuthorUserId == userId, "SupportTicketMessage", "Support ticket messages");
-            await Track<SupportTicket>(t => t.ParentUserId == userId, "SupportTicket", "Support tickets");
+            await Track<SupportTicket>(t => t.StudentUserId == userId, "SupportTicket", "Support tickets");
             if (!dryRun)
             {
                 await _unitOfWork.Repository<Lead>().ExecuteUpdateAsync(
@@ -361,7 +361,7 @@ namespace iucs.ace.application.Services
             await Track<FloatingNote>(n => n.UserId == userId, "FloatingNote", "Personal notes");
             await Track<ShortLink>(s => s.CreatedByUserId == userId, "ShortLink", "Short links created");
             await Track<BulkEmailRecipient>(r => r.RecipientUserId == userId, "BulkEmailRecipient", "Bulk email deliveries");
-            await Track<BulkEmailReply>(r => r.ParentUserId == userId, "BulkEmailReply", "Bulk email replies");
+            await Track<BulkEmailReply>(r => r.StudentUserId == userId, "BulkEmailReply", "Bulk email replies");
             await Track<WhatsAppCampaignMessage>(m => m.RecipientUserId == userId, "WhatsAppCampaignMessage", "WhatsApp campaign messages");
             await Track<PinResetToken>(t => t.UserId == userId, "PinResetToken", "PIN reset requests");
             await Track<AccessRequest>(r => r.RequestedByUserId == userId, "AccessRequest", "Access requests");
@@ -384,7 +384,7 @@ namespace iucs.ace.application.Services
                     cancellationToken);
             }
 
-            await Track<ParentProfile>(p => p.Id == parentProfileId, "ParentProfile", "Parent profile");
+            await Track<StudentProfile>(p => p.Id == parentProfileId, "StudentProfile", "Parent profile");
             await Track<User>(u => u.Id == userId, "User", "Account");
 
             return results;

@@ -163,22 +163,22 @@ namespace iucs.ace.application.Services
 
             if (toAdd.Count > 0)
             {
-                var known = (await _unitOfWork.Repository<ParentProfile>().Query()
+                var known = (await _unitOfWork.Repository<StudentProfile>().Query()
                         .Where(p => toAdd.Contains(p.Id)).Select(p => p.Id).ToListAsync(cancellationToken)).ToHashSet();
                 var missing = toAdd.FirstOrDefault(p => !known.Contains(p));
                 if (missing != Guid.Empty)
                 {
-                    throw new NotFoundException(nameof(ParentProfile), missing);
+                    throw new NotFoundException(nameof(StudentProfile), missing);
                 }
 
-                var already = existing.Select(a => a.ParentProfileId).ToHashSet();
+                var already = existing.Select(a => a.StudentProfileId).ToHashSet();
                 foreach (var parentId in toAdd.Where(p => !already.Contains(p)))
                 {
-                    await repo.AddAsync(new ResourceFolderAccess { FolderId = folderId, ParentProfileId = parentId, GrantedBy = actorUserId }, cancellationToken);
+                    await repo.AddAsync(new ResourceFolderAccess { FolderId = folderId, StudentProfileId = parentId, GrantedBy = actorUserId }, cancellationToken);
                 }
             }
 
-            foreach (var row in existing.Where(a => toRemove.Contains(a.ParentProfileId)))
+            foreach (var row in existing.Where(a => toRemove.Contains(a.StudentProfileId)))
             {
                 repo.Remove(row);
             }
@@ -270,17 +270,17 @@ namespace iucs.ace.application.Services
         private async Task<IReadOnlyList<ResourceFolderAccessDto>> ReadAccessAsync(Guid folderId, CancellationToken cancellationToken)
         {
             var rows = await _unitOfWork.Repository<ResourceFolderAccess>().Query()
-                .Include(a => a.ParentProfile).ThenInclude(p => p.User)
-                .Include(a => a.ParentProfile).ThenInclude(p => p.Children)
+                .Include(a => a.StudentProfile).ThenInclude(p => p.User)
+                .Include(a => a.StudentProfile).ThenInclude(p => p.Child)
                 .Where(a => a.FolderId == folderId)
-                .OrderBy(a => a.ParentProfile.User.FirstName)
+                .OrderBy(a => a.StudentProfile.User.FirstName)
                 .ToListAsync(cancellationToken);
             return rows.Select(a => new ResourceFolderAccessDto
             {
-                ParentProfileId = a.ParentProfileId,
-                ParentName = $"{a.ParentProfile.User.FirstName} {a.ParentProfile.User.LastName}".Trim(),
-                ParentEmail = a.ParentProfile.User.Email,
-                ChildNames = string.Join(", ", a.ParentProfile.Children.Select(c => c.FirstName)),
+                StudentProfileId = a.StudentProfileId,
+                ParentName = a.StudentProfile.GuardianName ?? $"{a.StudentProfile.User.FirstName} {a.StudentProfile.User.LastName}".Trim(),
+                ParentEmail = a.StudentProfile.GuardianEmail,
+                ChildNames = a.StudentProfile.Child != null ? a.StudentProfile.Child.FirstName : "",
                 SharedAtUtc = a.CreatedAtUtc,
             }).ToList();
         }

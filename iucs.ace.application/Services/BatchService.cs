@@ -627,7 +627,7 @@ namespace iucs.ace.application.Services
         {
             var enrollments = await _unitOfWork.Repository<BatchEnrollment>().Query()
                 .Where(e => e.BatchId == batchId && e.Status == EnrollmentStatus.Active)
-                .Include(e => e.Child).ThenInclude(c => c.ParentProfile).ThenInclude(p => p.User)
+                .Include(e => e.Child).ThenInclude(c => c.StudentProfile).ThenInclude(p => p.User)
                 .OrderBy(e => e.Child.FirstName).ThenBy(e => e.Child.LastName)
                 .ToListAsync(cancellationToken);
 
@@ -654,7 +654,7 @@ namespace iucs.ace.application.Services
                 .Where(e => e.Status == EnrollmentStatus.Active
                     && e.Batch.TeacherProfileId == teacherProfileId
                     && !e.Batch.IsDeleted)
-                .Include(e => e.Child).ThenInclude(c => c.ParentProfile).ThenInclude(p => p.User)
+                .Include(e => e.Child).ThenInclude(c => c.StudentProfile).ThenInclude(p => p.User)
                 .Include(e => e.Batch).ThenInclude(b => b.Course)
                 .OrderBy(e => e.Child.FirstName).ThenBy(e => e.Child.LastName)
                 .ToListAsync(cancellationToken);
@@ -714,7 +714,7 @@ namespace iucs.ace.application.Services
                 {
                     ChildId = e.ChildId,
                     ChildName = $"{e.Child.FirstName} {e.Child.LastName}".Trim(),
-                    ParentName = $"{e.Child.ParentProfile.User.FirstName} {e.Child.ParentProfile.User.LastName}".Trim(),
+                    ParentName = $"{e.Child.StudentProfile.User.FirstName} {e.Child.StudentProfile.User.LastName}".Trim(),
                     AcademicLevel = e.Child.AcademicLevel,
                     BatchId = e.BatchId,
                     BatchName = e.Batch.Name,
@@ -739,7 +739,7 @@ namespace iucs.ace.application.Services
 
             var candidates = await _unitOfWork.Repository<Child>().Query()
                 .Where(c => c.IsActive && !alreadyEnrolledChildIds.Contains(c.Id))
-                .Include(c => c.ParentProfile).ThenInclude(p => p.User)
+                .Include(c => c.StudentProfile).ThenInclude(p => p.User)
                 .OrderBy(c => c.FirstName).ThenBy(c => c.LastName)
                 .ToListAsync(cancellationToken);
 
@@ -759,8 +759,8 @@ namespace iucs.ace.application.Services
             {
                 ChildId = c.Id,
                 ChildName = $"{c.FirstName} {c.LastName}".Trim(),
-                ParentName = c.ParentProfile?.User is { } u ? $"{u.FirstName} {u.LastName}".Trim() : "—",
-                ParentEmail = c.ParentProfile?.User?.Email,
+                ParentName = c.StudentProfile?.User is { } u ? $"{u.FirstName} {u.LastName}".Trim() : "—",
+                ParentEmail = c.StudentProfile?.User?.Email,
                 AcademicLevel = c.AcademicLevel,
                 CurrentCourses = coursesByChild.TryGetValue(c.Id, out var names) && names.Length > 0 ? names : null,
             }).ToList();
@@ -790,7 +790,7 @@ namespace iucs.ace.application.Services
                 }
 
                 var c = await _unitOfWork.Repository<Child>().Query()
-                    .Include(x => x.ParentProfile).ThenInclude(p => p.User)
+                    .Include(x => x.StudentProfile).ThenInclude(p => p.User)
                     .FirstOrDefaultAsync(x => x.Id == childId, ct)
                     ?? throw new NotFoundException(nameof(Child), childId);
 
@@ -836,11 +836,11 @@ namespace iucs.ace.application.Services
             }, cancellationToken);
 
             // Outside the transaction: a retried attempt must not re-send this email.
-            var parentUser = child.ParentProfile?.User;
-            if (parentUser is not null)
+            var studentUser = child.StudentProfile?.User;
+            if (studentUser is not null)
             {
                 await _notificationService.SendTemplatedEmailAsync(
-                    parentUser.Id, parentUser.Email, NotificationType.General,
+                    studentUser.Id, studentUser.Email, NotificationType.General,
                     "batch-assignment",
                     new Dictionary<string, string>
                     {
@@ -898,7 +898,7 @@ namespace iucs.ace.application.Services
                 }
 
                 var c = await _unitOfWork.Repository<Child>().Query()
-                    .Include(x => x.ParentProfile).ThenInclude(p => p.User)
+                    .Include(x => x.StudentProfile).ThenInclude(p => p.User)
                     .FirstOrDefaultAsync(x => x.Id == childId, ct)
                     ?? throw new NotFoundException(nameof(Child), childId);
                 if (!c.IsActive)
@@ -975,11 +975,11 @@ namespace iucs.ace.application.Services
             }
 
             // Outside the transaction: a retried attempt must not re-send this email.
-            var parentUser = child.ParentProfile?.User;
-            if (parentUser is not null)
+            var studentUser = child.StudentProfile?.User;
+            if (studentUser is not null)
             {
                 await _notificationService.SendTemplatedEmailAsync(
-                    parentUser.Id, parentUser.Email, NotificationType.General,
+                    studentUser.Id, studentUser.Email, NotificationType.General,
                     "batch-assignment",
                     new Dictionary<string, string>
                     {
@@ -1146,8 +1146,8 @@ namespace iucs.ace.application.Services
                     {
                         e.BatchId,
                         Child = e.Child.FirstName + " " + e.Child.LastName,
-                        Parent = e.Child.ParentProfile.User.FirstName + " " + e.Child.ParentProfile.User.LastName,
-                        e.Child.ParentProfile.User.Phone,
+                        Parent = e.Child.StudentProfile.User.FirstName + " " + e.Child.StudentProfile.User.LastName,
+                        e.Child.StudentProfile.User.Phone,
                     })
                     .ToListAsync(cancellationToken))
                 .ToLookup(e => e.BatchId);

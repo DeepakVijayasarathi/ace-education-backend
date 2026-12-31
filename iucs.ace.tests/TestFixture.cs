@@ -387,7 +387,7 @@ namespace iucs.ace.tests
         public async Task<User> SeedUserAsync(
             string email,
             string pinHash,
-            UserRole role = UserRole.Parent,
+            UserRole role = UserRole.Student,
             UserStatus status = UserStatus.Active)
         {
             var user = new User

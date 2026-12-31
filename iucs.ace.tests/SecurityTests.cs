@@ -58,7 +58,7 @@ namespace iucs.ace.tests
         public async Task Teachers_and_parents_cannot_read_other_peoples_records(Type controller, string action)
         {
             Assert.False(await Allowed(controller, action, UserRole.Teacher));
-            Assert.False(await Allowed(controller, action, UserRole.Parent));
+            Assert.False(await Allowed(controller, action, UserRole.Student));
             Assert.True(await Allowed(controller, action, UserRole.SubAdmin));
             Assert.True(await Allowed(controller, action, UserRole.Admin));
         }
@@ -73,7 +73,7 @@ namespace iucs.ace.tests
 
         [Fact]
         public async Task Parents_cannot_list_teacher_account_ids() =>
-            Assert.False(await Allowed(typeof(UsersController), nameof(UsersController.ListTeachers), UserRole.Parent));
+            Assert.False(await Allowed(typeof(UsersController), nameof(UsersController.ListTeachers), UserRole.Student));
 
         [Fact]
         public void Accountless_tokens_open_only_the_classroom()
@@ -103,7 +103,7 @@ namespace iucs.ace.tests
                 {
                     HttpContext = new DefaultHttpContext
                     {
-                        User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role, "Parent")], "test")),
+                        User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role, "Student")], "test")),
                     },
                 },
             };

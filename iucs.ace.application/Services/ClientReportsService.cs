@@ -69,7 +69,7 @@ namespace iucs.ace.application.Services
                         // Paid without a gateway/manual transaction row: fall back to the invoice's own date.
                         || (i.Status == InvoiceStatus.Paid && i.PaidAtUtc >= fromUtc && i.PaidAtUtc < toUtc
                             && !i.Transactions.Any(t => t.Status == TransactionStatus.Success && t.PaidAtUtc != null))))
-                .Select(i => new { i.Id, i.ChildId, i.ParentProfileId })
+                .Select(i => new { i.Id, i.ChildId, i.StudentProfileId })
                 .ToListAsync(cancellationToken);
 
             // A refund leaves the payment marked successful, so money returned in full is taken
@@ -96,7 +96,7 @@ namespace iucs.ace.application.Services
             }
 
             var invoiceIds = invoices.Select(i => i.Id).ToList();
-            var parentIds = invoices.Select(i => i.ParentProfileId).Distinct().ToList();
+            var parentIds = invoices.Select(i => i.StudentProfileId).Distinct().ToList();
 
             var bookings = (await _unitOfWork.Repository<DemoBooking>().Query()
                 .Where(b => b.InvoiceId != null && invoiceIds.Contains(b.InvoiceId.Value))
@@ -114,10 +114,10 @@ namespace iucs.ace.application.Services
                 .ToDictionary(g => g.Key, g => g.Select(f => f.ChildId).Distinct().ToList());
 
             var children = await _unitOfWork.Repository<Child>().Query()
-                .Where(c => parentIds.Contains(c.ParentProfileId))
-                .Select(c => new { c.Id, c.FirstName, c.LastName, c.DateOfBirth, c.ParentProfileId })
+                .Where(c => parentIds.Contains(c.StudentProfileId))
+                .Select(c => new { c.Id, c.FirstName, c.LastName, c.DateOfBirth, c.StudentProfileId })
                 .ToListAsync(cancellationToken);
-            var parents = (await _unitOfWork.Repository<ParentProfile>().Query()
+            var parents = (await _unitOfWork.Repository<StudentProfile>().Query()
                 .Where(p => parentIds.Contains(p.Id))
                 .Select(p => new { p.Id, p.User.Email, p.User.Phone, p.Address })
                 .ToListAsync(cancellationToken))
@@ -135,9 +135,9 @@ namespace iucs.ace.application.Services
             // on another (a sibling, or one not yet approved).
             var allForms = await _unitOfWork.Repository<EnrollmentForm>().Query()
                 .OrderByDescending(f => f.CreatedAtUtc)
-                .Select(f => new { f.ParentProfileId, f.FormDataJson })
+                .Select(f => new { f.StudentProfileId, f.FormDataJson })
                 .ToListAsync(cancellationToken);
-            var familyForms = allForms.ToLookup(f => f.ParentProfileId, f => f.FormDataJson);
+            var familyForms = allForms.ToLookup(f => f.StudentProfileId, f => f.FormDataJson);
             // The same family often holds a second parent account; its forms carry the same phone.
             var formsByPhone = allForms
                 .Select(f => new { Phone = PhoneKey(JsonString(f.FormDataJson, "parentPhone")), f.FormDataJson })
@@ -167,8 +167,8 @@ namespace iucs.ace.application.Services
 
             foreach (var item in linked)
             {
-                var parentId = item.Invoice.ParentProfileId;
-                var family = children.Where(c => c.ParentProfileId == parentId).ToList();
+                var parentId = item.Invoice.StudentProfileId;
+                var family = children.Where(c => c.StudentProfileId == parentId).ToList();
                 var child = family.FirstOrDefault(c => c.Id == item.ChildId)
                     ?? family.FirstOrDefault(c => string.Equals(c.FirstName, item.Booking?.ChildName.Split(' ')[0], StringComparison.OrdinalIgnoreCase))
                     // Only when nothing names the student: a booking for a new sibling must not be

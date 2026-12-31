@@ -49,19 +49,21 @@ namespace iucs.ace.tests
             var today = IstTime.Today;
             // A batch can't hold two classes at the same moment, so each is a second earlier.
             var seconds = 0;
-            var parentUser = await _db.SeedUserAsync("p@test.com", "x", UserRole.Parent);
+            var studentUser = await _db.SeedUserAsync("p@test.com", "x", UserRole.Student);
+            var benUser = await _db.SeedUserAsync("p2@test.com", "x", UserRole.Student);
             var teacherUser = await _db.SeedUserAsync("t@test.com", "x", UserRole.Teacher);
-            var parent = new ParentProfile { UserId = parentUser.Id };
+            var parent = new StudentProfile { UserId = studentUser.Id };
+            var benProfile = new StudentProfile { UserId = benUser.Id };
             var teacher = new TeacherProfile { UserId = teacherUser.Id };
             var category = new CourseCategory { Name = "Phonics", DepartmentId = WellKnownDepartments.Phonics };
             var course = new Course { CourseCategory = category, Name = "Phonics 1", DepartmentId = WellKnownDepartments.Phonics, TotalSessions = 24, DurationMinutes = 45 };
             var batch = new Batch { Course = course, TeacherProfile = teacher, Name = "Morning", Capacity = 5 };
-            var asha = new Child { ParentProfile = parent, FirstName = "Asha", LastName = "Rao" };
-            var ben = new Child { ParentProfile = parent, FirstName = "Ben", LastName = "Rao", IsActive = false };
+            var asha = new Child { StudentProfile = parent, FirstName = "Asha", LastName = "Rao" };
+            var ben = new Child { StudentProfile = benProfile, FirstName = "Ben", LastName = "Rao", IsActive = false };
             var account = new PaymentAccount { Name = "A", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "test", GatewayAccountRef = "ref" };
             var invoice = new Invoice
             {
-                InvoiceNumber = "INV-1", ParentProfile = parent, Child = asha, Course = course, PaymentAccount = account,
+                InvoiceNumber = "INV-1", StudentProfile = parent, Child = asha, Course = course, PaymentAccount = account,
                 DepartmentId = WellKnownDepartments.Phonics, Amount = 1000, AmountPaid = 400, DueDate = today, IssuedAtUtc = now,
                 Status = InvoiceStatus.PartiallyPaid,
             };
@@ -74,7 +76,7 @@ namespace iucs.ace.tests
             var next = Class(SessionStatus.CarriedForward, now.AddDays(1));
             next.CarriedForwardFromSession = replaced;
             _db.Context.AddRange(
-                parent, teacher, category, course, batch, asha, ben, account, invoice,
+                parent, benProfile, teacher, category, course, batch, asha, ben, account, invoice,
                 new BatchEnrollment { Batch = batch, Child = asha },
                 new PaymentTransaction { Invoice = invoice, PaymentAccount = account, Amount = 400, Status = TransactionStatus.Success, PaidAtUtc = now },
                 Class(SessionStatus.Completed), Class(SessionStatus.Completed), Class(SessionStatus.StudentNoShow), replaced, next,

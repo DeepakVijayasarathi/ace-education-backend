@@ -21,14 +21,14 @@ namespace iucs.ace.tests
         {
             var teacherUser = await _db.SeedUserAsync("t@test.com", "x", UserRole.Teacher);
             var stranger = await _db.SeedUserAsync("s@test.com", "x", UserRole.Teacher);
-            var p1 = await _db.SeedUserAsync("p1@test.com", "x", UserRole.Parent);
-            var p2 = await _db.SeedUserAsync("p2@test.com", "x", UserRole.Parent);
+            var p1 = await _db.SeedUserAsync("p1@test.com", "x", UserRole.Student);
+            var p2 = await _db.SeedUserAsync("p2@test.com", "x", UserRole.Student);
             var teacher = new TeacherProfile { UserId = teacherUser.Id };
             var category = new CourseCategory { Name = "Cat", DepartmentId = WellKnownDepartments.Phonics };
             var course = new Course { CourseCategory = category, Name = "Phonics", Type = CourseType.Group, DurationMinutes = 30, Price = 1, TotalSessions = 2, DepartmentId = WellKnownDepartments.Phonics };
             var batch = new Batch { Course = course, TeacherProfile = teacher, Name = "B1", Capacity = 5 };
-            var asha = new Child { ParentProfile = new ParentProfile { UserId = p1.Id }, FirstName = "Asha", LastName = "Rao" };
-            var ben = new Child { ParentProfile = new ParentProfile { UserId = p2.Id }, FirstName = "Ben", LastName = "Das" };
+            var asha = new Child { StudentProfile = new StudentProfile { UserId = p1.Id }, FirstName = "Asha", LastName = "Rao" };
+            var ben = new Child { StudentProfile = new StudentProfile { UserId = p2.Id }, FirstName = "Ben", LastName = "Das" };
             _db.Context.AddRange(teacher, category, course, batch,
                 new BatchEnrollment { Batch = batch, Child = asha }, new BatchEnrollment { Batch = batch, Child = ben });
             await _db.Context.SaveChangesAsync();

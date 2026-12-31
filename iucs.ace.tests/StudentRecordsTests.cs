@@ -50,12 +50,12 @@ namespace iucs.ace.tests
 
         private static MemoryStream Pdf() => new(Encoding.ASCII.GetBytes("%PDF-1.4 test"));
 
-        private async Task<(Guid ParentUserId, Child Child)> AddChild(string name = "Asha")
+        private async Task<(Guid StudentUserId, Child Child)> AddChild(string name = "Asha")
         {
             var user = await _db.SeedUserAsync($"p-{Guid.NewGuid():N}@test.com", "x");
-            var profile = new ParentProfile { UserId = user.Id };
-            _db.Context.ParentProfiles.Add(profile);
-            var child = new Child { ParentProfileId = profile.Id, FirstName = name, LastName = "Rao", DateOfBirth = new DateOnly(2018, 4, 2) };
+            var profile = new StudentProfile { UserId = user.Id };
+            _db.Context.StudentProfiles.Add(profile);
+            var child = new Child { StudentProfileId = profile.Id, FirstName = name, LastName = "Rao", DateOfBirth = new DateOnly(2018, 4, 2) };
             _db.Context.Children.Add(child);
             await _db.Context.SaveChangesAsync();
             return (user.Id, child);
@@ -225,7 +225,7 @@ namespace iucs.ace.tests
             Assert.Single(_storage.Files);
 
             var user = await _db.Context.Users.SingleAsync(u => u.Id == otherParent);
-            user.Role = UserRole.Parent;
+            user.Role = UserRole.Student;
             await _db.Context.SaveChangesAsync();
             await deletion.DeleteParentAsync(otherParent, Guid.NewGuid());
             Assert.Empty(_storage.Files);

@@ -13,11 +13,11 @@ namespace iucs.ace.application.Services
     public interface IChildSchedulePreferenceService
     {
         /// <summary>The child's saved details, or their basics pre-filled when nothing is saved yet.</summary>
-        Task<ChildSchedulePreferenceDto> GetForParentAsync(Guid parentUserId, Guid childId, CancellationToken cancellationToken = default);
+        Task<ChildSchedulePreferenceDto> GetForParentAsync(Guid studentUserId, Guid childId, CancellationToken cancellationToken = default);
 
         /// <summary>Saves (creates or updates) the details for one of the caller's own children.</summary>
         Task<ChildSchedulePreferenceDto> SaveForParentAsync(
-            Guid parentUserId, Guid childId, SaveChildSchedulePreferenceRequest request, CancellationToken cancellationToken = default);
+            Guid studentUserId, Guid childId, SaveChildSchedulePreferenceRequest request, CancellationToken cancellationToken = default);
     }
 
     public class ChildSchedulePreferenceService : IChildSchedulePreferenceService
@@ -35,9 +35,9 @@ namespace iucs.ace.application.Services
         }
 
         public async Task<ChildSchedulePreferenceDto> GetForParentAsync(
-            Guid parentUserId, Guid childId, CancellationToken cancellationToken = default)
+            Guid studentUserId, Guid childId, CancellationToken cancellationToken = default)
         {
-            var child = await GetOwnedChildAsync(parentUserId, childId, tracked: false, cancellationToken);
+            var child = await GetOwnedChildAsync(studentUserId, childId, tracked: false, cancellationToken);
             var pref = await _unitOfWork.Repository<ChildSchedulePreference>().Query()
                 .Include(p => p.Course)
                 .FirstOrDefaultAsync(p => p.ChildId == childId, cancellationToken);
@@ -45,7 +45,7 @@ namespace iucs.ace.application.Services
         }
 
         public async Task<ChildSchedulePreferenceDto> SaveForParentAsync(
-            Guid parentUserId, Guid childId, SaveChildSchedulePreferenceRequest request, CancellationToken cancellationToken = default)
+            Guid studentUserId, Guid childId, SaveChildSchedulePreferenceRequest request, CancellationToken cancellationToken = default)
         {
             var (days, dayTimes) = ValidateSchedule(request);
 
@@ -66,7 +66,7 @@ namespace iucs.ace.application.Services
                 throw new NotFoundException(nameof(Course), courseId);
             }
 
-            var child = await GetOwnedChildAsync(parentUserId, childId, tracked: true, cancellationToken);
+            var child = await GetOwnedChildAsync(studentUserId, childId, tracked: true, cancellationToken);
 
             var pref = await _unitOfWork.Repository<ChildSchedulePreference>()
                 .FirstOrDefaultAsync(p => p.ChildId == childId, cancellationToken);
@@ -80,7 +80,7 @@ namespace iucs.ace.application.Services
             pref.DayTimesJson = JsonSerializer.Serialize(dayTimes);
             // The times are the parent's local times: a family in Melbourne choosing "6:00 PM"
             // means 6 PM Melbourne (12:30 PM IST). Keep the zone so staff see both.
-            pref.TimeZoneId = await ResolveTimeZoneAsync(parentUserId, request.TimeZoneId, cancellationToken);
+            pref.TimeZoneId = await ResolveTimeZoneAsync(studentUserId, request.TimeZoneId, cancellationToken);
             pref.SchoolName = Clean(request.SchoolName);
             pref.PriorExperience = Clean(request.PriorExperience);
             pref.Allergies = Clean(request.Allergies);
@@ -101,11 +101,11 @@ namespace iucs.ace.application.Services
                 pref.Id.ToString(), cancellationToken: cancellationToken);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-            return await GetForParentAsync(parentUserId, childId, cancellationToken);
+            return await GetForParentAsync(studentUserId, childId, cancellationToken);
         }
 
         /// <summary>The zone the parent picked in if it's a real one, else their account's zone.</summary>
-        private async Task<string?> ResolveTimeZoneAsync(Guid parentUserId, string? requested, CancellationToken cancellationToken)
+        private async Task<string?> ResolveTimeZoneAsync(Guid studentUserId, string? requested, CancellationToken cancellationToken)
         {
             if (!string.IsNullOrWhiteSpace(requested) && TimeZoneInfo.TryFindSystemTimeZoneById(requested.Trim(), out _))
             {
@@ -113,7 +113,7 @@ namespace iucs.ace.application.Services
             }
 
             return await _unitOfWork.Repository<User>().Query()
-                .Where(u => u.Id == parentUserId)
+                .Where(u => u.Id == studentUserId)
                 .Select(u => u.TimeZoneId)
                 .FirstOrDefaultAsync(cancellationToken);
         }
@@ -156,16 +156,16 @@ namespace iucs.ace.application.Services
             return (ordered, times);
         }
 
-        private async Task<Child> GetOwnedChildAsync(Guid parentUserId, Guid childId, bool tracked, CancellationToken cancellationToken)
+        private async Task<Child> GetOwnedChildAsync(Guid studentUserId, Guid childId, bool tracked, CancellationToken cancellationToken)
         {
-            var parent = await _unitOfWork.Repository<ParentProfile>().Query()
-                .FirstOrDefaultAsync(p => p.UserId == parentUserId, cancellationToken)
+            var parent = await _unitOfWork.Repository<StudentProfile>().Query()
+                .FirstOrDefaultAsync(p => p.UserId == studentUserId, cancellationToken)
                 ?? throw new NotFoundException("No parent profile is linked to the current account.");
 
             // Another family's child looks exactly like a missing one — never confirm it exists.
             var child = tracked
-                ? await _unitOfWork.Repository<Child>().FirstOrDefaultAsync(c => c.Id == childId && c.ParentProfileId == parent.Id, cancellationToken)
-                : await _unitOfWork.Repository<Child>().Query().FirstOrDefaultAsync(c => c.Id == childId && c.ParentProfileId == parent.Id, cancellationToken);
+                ? await _unitOfWork.Repository<Child>().FirstOrDefaultAsync(c => c.Id == childId && c.StudentProfileId == parent.Id, cancellationToken)
+                : await _unitOfWork.Repository<Child>().Query().FirstOrDefaultAsync(c => c.Id == childId && c.StudentProfileId == parent.Id, cancellationToken);
             return child ?? throw new NotFoundException(nameof(Child), childId);
         }
 

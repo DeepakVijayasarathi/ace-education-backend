@@ -20,7 +20,7 @@ namespace iucs.ace.application.Common
                 return false;
 
             return await unitOfWork.Repository<FeeSuspension>().ExistsAsync(
-                s => s.ParentProfileId == parentProfileId
+                s => s.StudentProfileId == parentProfileId
                     && s.Status == SuspensionStatus.Active
                     && (s.ChildId == null || s.ChildId == childId),
                 cancellationToken);
@@ -34,7 +34,7 @@ namespace iucs.ace.application.Common
                 return false;
 
             return await unitOfWork.Repository<FeeSuspension>().ExistsAsync(
-                s => s.ParentProfileId == parentProfileId && s.Status == SuspensionStatus.Active && s.ChildId == null,
+                s => s.StudentProfileId == parentProfileId && s.Status == SuspensionStatus.Active && s.ChildId == null,
                 cancellationToken);
         }
     }

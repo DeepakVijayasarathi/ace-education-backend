@@ -115,7 +115,7 @@ namespace iucs.ace.application.Services
             {
                 UserRole.Admin => "admin",
                 UserRole.Teacher => "teacher",
-                UserRole.Parent => "parent",
+                UserRole.Student => "parent",
                 UserRole.AdmissionTeam => "admission",
                 _ => "admin",
             };

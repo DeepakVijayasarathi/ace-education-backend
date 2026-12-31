@@ -869,7 +869,9 @@ namespace iucs.ace.api.Data
                     Grant(PermissionModule.LeaveManagement, view: true),
                     Grant(PermissionModule.Payouts, view: true),
                 ]),
-                ("parent", "Parent", "Family account holder; managed through the parent portal.", "/parent",
+                // Still named "parent": sign-in looks this role up by name, and live databases hold their
+                // (possibly edited) permissions under it. Only the wording says Student.
+                ("parent", "Student", "Enrolled student account; managed through the student portal.", "/parent",
                 [
                     Grant(PermissionModule.SessionCalendarManagement, view: true),
                     Grant(PermissionModule.ContentAccessManagement, view: true),
@@ -908,7 +910,7 @@ namespace iucs.ace.api.Data
                 // granted, so what it sees is edited on the Roles & Permissions screen, not in
                 // code. Seeded with every module; trim it there for a narrower persona.
                 ("admin-management", "Founder Dashboard", "Complete visibility and control — every Admin permission plus Management's business view, in one dashboard.", "/executive", AllModulesFull()),
-                ("student", "Student", "Learner experience surfaced through the parent account.", "/student", []),
+                ("student", "Student Experience", "Learner experience surfaced through the student account.", "/student", []),
             ];
         }
 
@@ -926,7 +928,7 @@ namespace iucs.ace.api.Data
             // page (FounderDashboard) 2026-09-22 — the sidebar item is retired the same way as any
             // other dropped screen; the route itself still redirects (see App.tsx) for anyone with
             // the old link bookmarked.
-            var retiredPaths = new[] { "/coordinator/scheduling", "/teacher/live/s-1", "/executive/overview" };
+            var retiredPaths = new[] { "/coordinator/scheduling", "/teacher/live/s-1", "/executive/overview", "/parent/add-child" };
             var stale = await context.MenuItems.Where(m => retiredPaths.Contains(m.Path)).ToListAsync();
             if (stale.Count > 0)
             {
@@ -1024,7 +1026,6 @@ namespace iucs.ace.api.Data
             ("parent", "Account", "Payments & Billing", "/parent/billing", "CreditCard", PermissionModule.BillingFinance.ToString()),
             ("parent", "Account", "Notifications & Reports", "/parent/notifications", "Bell", PermissionModule.Communication.ToString()),
             ("parent", "Account", "Help & Support", "/parent/support", "LifeBuoy", null),
-            ("parent", "Account", "Add Child", "/parent/add-child", "UserPlus", null),
             ("subadmin", null, "Dashboard", "/subadmin", "LayoutDashboard", null),
             ("subadmin", "Access", "My Permissions", "/subadmin/permissions", "ShieldCheck", null),
             ("subadmin", "Access", "Integrations", "/subadmin/integrations", "Plug", PermissionModule.Settings.ToString()),

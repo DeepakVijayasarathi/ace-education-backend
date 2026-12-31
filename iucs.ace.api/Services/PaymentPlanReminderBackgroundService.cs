@@ -181,7 +181,7 @@ namespace iucs.ace.api.Services
             var batchIds = due.Select(b => b.Id).ToList();
             var parentUsersByBatchId = (await unitOfWork.Repository<BatchEnrollment>().Query()
                     .Where(e => batchIds.Contains(e.BatchId) && e.Status == EnrollmentStatus.Active)
-                    .Select(e => new { e.BatchId, User = e.Child.ParentProfile.User })
+                    .Select(e => new { e.BatchId, User = e.Child.StudentProfile.User })
                     .ToListAsync(cancellationToken))
                 .GroupBy(e => e.BatchId)
                 .ToDictionary(g => g.Key, g => g.Select(e => e.User).DistinctBy(u => u.Id).ToList());
@@ -214,7 +214,7 @@ namespace iucs.ace.api.Services
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
-                        _logger.LogWarning(ex, "Payment plan reminder failed for batch {BatchId}, parent {ParentUserId}; continuing.", batch.Id, parent.Id);
+                        _logger.LogWarning(ex, "Payment plan reminder failed for batch {BatchId}, parent {StudentUserId}; continuing.", batch.Id, parent.Id);
                     }
                 }
 

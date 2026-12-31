@@ -22,14 +22,14 @@ namespace iucs.ace.api.Controllers
 
         /// <summary>What the signed-in parent should be asked about right now (empty = nothing).</summary>
         [HttpGet("pending")]
-        [Authorize(Roles = nameof(UserRole.Parent))]
+        [Authorize(Roles = nameof(UserRole.Student))]
         public async Task<ActionResult<IReadOnlyList<PendingParentFeedbackDto>>> Pending(CancellationToken cancellationToken)
         {
             return Ok(await _feedback.GetPendingAsync(UserId(), cancellationToken));
         }
 
         [HttpPost]
-        [Authorize(Roles = nameof(UserRole.Parent))]
+        [Authorize(Roles = nameof(UserRole.Student))]
         public async Task<IActionResult> Submit(SubmitParentFeedbackRequest request, CancellationToken cancellationToken)
         {
             await _feedback.SubmitAsync(UserId(), request, cancellationToken);

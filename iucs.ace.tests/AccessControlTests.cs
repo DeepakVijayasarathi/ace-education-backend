@@ -75,8 +75,9 @@ namespace iucs.ace.tests
 
         private async Task<User> SeedParentAsync(string? phone)
         {
-            var user = await SeedAsync(UserRole.Parent);
+            var user = await SeedAsync(UserRole.Student);
             user.Phone = phone;
+            _db.Context.StudentProfiles.Add(new StudentProfile { UserId = user.Id, GuardianEmail = $"guardian-{user.Id:N}@test.com" });
             await _db.Context.SaveChangesAsync();
             return user;
         }
@@ -151,7 +152,7 @@ namespace iucs.ace.tests
         [InlineData(nameof(CommunicationsController.EmailHistory))]
         public async Task Only_office_staff_read_email_history(string action)
         {
-            Assert.False(await AllowedAsync(typeof(CommunicationsController), action, UserRole.Parent));
+            Assert.False(await AllowedAsync(typeof(CommunicationsController), action, UserRole.Student));
             Assert.False(await AllowedAsync(typeof(CommunicationsController), action, UserRole.Teacher));
             Assert.True(await AllowedAsync(typeof(CommunicationsController), action, UserRole.Admin));
             Assert.True(await AllowedAsync(typeof(CommunicationsController), action, UserRole.SubAdmin));
@@ -162,7 +163,7 @@ namespace iucs.ace.tests
         public async Task Parents_can_still_reply_to_a_bulk_email()
         {
             Assert.True(await AllowedAsync(
-                typeof(CommunicationsController), nameof(CommunicationsController.ReplyToBulkEmail), UserRole.Parent));
+                typeof(CommunicationsController), nameof(CommunicationsController.ReplyToBulkEmail), UserRole.Student));
         }
 
         [Fact]
@@ -413,15 +414,15 @@ namespace iucs.ace.tests
         {
             _db.Context.Users.AddRange(Enumerable.Range(0, 130).Select(i => new User
             {
-                Email = $"bulk{i}@test.com", PinHash = "x", FirstName = "Bulk", LastName = $"{i}", Role = UserRole.Parent,
+                Email = $"bulk{i}@test.com", PinHash = "x", FirstName = "Bulk", LastName = $"{i}", Role = UserRole.Student,
             }));
             await _db.Context.SaveChangesAsync();
 
-            var csv = await _users.ExportCsvAsync(UserRole.Parent);
+            var csv = await _users.ExportCsvAsync(UserRole.Student);
             Assert.Equal(130, csv.Split('\n').Count(line => line.Contains("@test.com")));
 
             // The screen keeps its own cap.
-            Assert.Equal(100, (await _users.ListAsync(UserRole.Parent, null, 1, 5000)).Items.Count);
+            Assert.Equal(100, (await _users.ListAsync(UserRole.Student, null, 1, 5000)).Items.Count);
         }
 
         // ---- 5. Own profile phone ----
@@ -467,9 +468,9 @@ namespace iucs.ace.tests
                 new() { Email = email, FirstName = "New", Role = role, Phone = phone };
 
             await Assert.ThrowsAsync<ConflictException>(() => api.Update(parent.Id, Edit(parent, phone: "098765-43210"), default));
-            await Assert.ThrowsAsync<ConflictException>(() => api.Create(New("a@test.com", UserRole.Parent, "9876543210"), default));
+            await Assert.ThrowsAsync<ConflictException>(() => api.Create(New("a@test.com", UserRole.Student, "9876543210"), default));
             await Assert.ThrowsAsync<ConflictException>(() => api.ChangeRole(
-                teacher.Id, new ChangeUserRoleRequest { Role = UserRole.Parent }, default));
+                teacher.Id, new ChangeUserRoleRequest { Role = UserRole.Student }, default));
             await _db.Context.SaveChangesAsync(); // a refusal must leave nothing half-changed behind
             Assert.Equal("9000000001", (await ReloadAsync(parent)).Phone);
             Assert.Equal(UserRole.Teacher, (await ReloadAsync(teacher)).Role);
@@ -478,7 +479,7 @@ namespace iucs.ace.tests
             // Free numbers, an unchanged number and a non-parent all still go through.
             await api.Update(taken.Id, Edit(taken, firstName: "Asha"), default);
             await api.Update(parent.Id, Edit(parent, phone: "9000000002"), default);
-            await api.Create(New("b@test.com", UserRole.Parent, "9000000003"), default);
+            await api.Create(New("b@test.com", UserRole.Student, "9000000003"), default);
             await api.Create(New("c@test.com", UserRole.Teacher, "9876543210"), default);
             Assert.Equal("9000000002", (await ReloadAsync(parent)).Phone);
             Assert.Equal(2, await _db.Context.Users.CountAsync(u => u.Email == "b@test.com" || u.Email == "c@test.com"));
@@ -493,7 +494,7 @@ namespace iucs.ace.tests
             _bulkFile.Rows =
                 [Row("a@test.com", "+91 9876543210"), Row("b@test.com", "9000000001"), Row("c@test.com", "9000000001"), Row("d@test.com", "")];
 
-            var result = await _users.BulkImportAsync(Stream.Null, "parents.csv", UserRole.Parent);
+            var result = await _users.BulkImportAsync(Stream.Null, "parents.csv", UserRole.Student);
 
             Assert.Equal((4, 2, 2), (result.TotalRows, result.SucceededCount, result.FailedCount));
             Assert.Equal([2, 4], result.Errors.Select(e => e.RowNumber));
@@ -509,7 +510,7 @@ namespace iucs.ace.tests
             await SeedParentAsync("9876543210");
             await _users.CreateAsync(new CreateUserRequest
             {
-                Email = "enrolling@test.com", FirstName = "New", Role = UserRole.Parent, Phone = "9876543210",
+                Email = "enrolling@test.com", FirstName = "New", Role = UserRole.Student, Phone = "9876543210",
             });
             Assert.True(await _db.Context.Users.AnyAsync(u => u.Email == "enrolling@test.com"));
         }
@@ -595,7 +596,7 @@ namespace iucs.ace.tests
             await SeedRoleAsync("parent", Billing);
             await SeedRoleAsync("teacher", Billing);
             var api = UsersApi(await SeedSubAdminAsync(Users));
-            foreach (var role in new[] { UserRole.Parent, UserRole.Teacher })
+            foreach (var role in new[] { UserRole.Student, UserRole.Teacher })
             {
                 await api.Create(new CreateUserRequest { Email = $"{role}@test.com", FirstName = "New", Role = role }, default);
                 var created = await _db.Context.Users.AsNoTracking().SingleAsync(u => u.Email == $"{role}@test.com".ToLower());

@@ -112,12 +112,12 @@ namespace iucs.ace.application.Services
             return BuildResponse(user, permissions, token, defaultRoute);
         }
 
-        public async Task<LoginResponse> StartViewAsParentAsync(Guid actorUserId, Guid parentUserId, CancellationToken cancellationToken = default)
+        public async Task<LoginResponse> StartViewAsParentAsync(Guid actorUserId, Guid studentUserId, CancellationToken cancellationToken = default)
         {
             var parent = await _unitOfWork.Repository<User>().Query()
                 .Include(u => u.TeacherProfile)
-                .FirstOrDefaultAsync(u => u.Id == parentUserId, cancellationToken)
-                ?? throw new NotFoundException(nameof(User), parentUserId);
+                .FirstOrDefaultAsync(u => u.Id == studentUserId, cancellationToken)
+                ?? throw new NotFoundException(nameof(User), studentUserId);
 
             // Client (2026-10-15): the Admin can open every profile -- Relationship Managers,
             // admission counsellors, teachers and parents. Anyone else with User Management view
@@ -126,7 +126,7 @@ namespace iucs.ace.application.Services
             {
                 throw new DomainValidationException("Admin accounts can't be viewed this way.");
             }
-            if (parent.Role != UserRole.Parent)
+            if (parent.Role != UserRole.Student)
             {
                 var actorRole = await _unitOfWork.Repository<User>().Query()
                     .Where(u => u.Id == actorUserId)
@@ -149,18 +149,18 @@ namespace iucs.ace.application.Services
 
             // Recorded under the staff member's own (normal) login, naming the parent viewed.
             await _auditLog.StageAsync(AuditAction.Access, nameof(User), parent.Id.ToString(),
-                $"{{\"note\":\"Started read-only 'View as {(parent.Role == UserRole.Parent ? "parent" : "user")}' session ({ViewAsParent.SessionMinutes} min)\"}}", cancellationToken);
+                $"{{\"note\":\"Started read-only 'View as {(parent.Role == UserRole.Student ? "parent" : "user")}' session ({ViewAsParent.SessionMinutes} min)\"}}", cancellationToken);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
 
             return BuildResponse(parent, permissions, token, await ViewAsRouteAsync(parent, cancellationToken));
         }
 
-        public async Task<LoginResponse> GetViewAsCurrentUserAsync(Guid parentUserId, Guid actorUserId, DateTime expiresAtUtc, CancellationToken cancellationToken = default)
+        public async Task<LoginResponse> GetViewAsCurrentUserAsync(Guid studentUserId, Guid actorUserId, DateTime expiresAtUtc, CancellationToken cancellationToken = default)
         {
             var parent = await _unitOfWork.Repository<User>().Query()
                 .Include(u => u.TeacherProfile)
-                .FirstOrDefaultAsync(u => u.Id == parentUserId, cancellationToken)
-                ?? throw new NotFoundException(nameof(User), parentUserId);
+                .FirstOrDefaultAsync(u => u.Id == studentUserId, cancellationToken)
+                ?? throw new NotFoundException(nameof(User), studentUserId);
 
             // Unlike GetCurrentUserAsync, never hand back a normal (8-hour, writable) parent token
             // here: re-mint the same read-only view-as token with its ORIGINAL expiry, so the
@@ -172,12 +172,12 @@ namespace iucs.ace.application.Services
 
         /// <summary>The portal a view-as tab opens: a parent's own, else the one the user signs in to.</summary>
         private async Task<string> ViewAsRouteAsync(User user, CancellationToken cancellationToken) =>
-            user.Role == UserRole.Parent ? "/parent" : await ResolveDefaultRouteAsync(user, cancellationToken);
+            user.Role == UserRole.Student ? "/parent" : await ResolveDefaultRouteAsync(user, cancellationToken);
 
-        public async Task EndViewAsParentAsync(Guid parentUserId, CancellationToken cancellationToken = default)
+        public async Task EndViewAsParentAsync(Guid studentUserId, CancellationToken cancellationToken = default)
         {
             // Called with the view-as token itself, so AuditLogService credits the staff member.
-            await _auditLog.StageAsync(AuditAction.Access, nameof(User), parentUserId.ToString(),
+            await _auditLog.StageAsync(AuditAction.Access, nameof(User), studentUserId.ToString(),
                 "{\"note\":\"Ended 'View as parent' session\"}", cancellationToken);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
         }
@@ -201,36 +201,24 @@ namespace iucs.ace.application.Services
         }
 
         /// <summary>
-        /// The login box takes an email OR a parent's mobile number — parents with no email are
-        /// set up to sign in with their phone (ParentLogin). Phone login is for Parent accounts
-        /// only; a number shared by more than one parent account is ambiguous, so it returns
-        /// null (the caller's generic "invalid" error) rather than guessing which account.
-        /// Tracked, because a failed attempt updates the lockout counters on it.
+        /// The login box takes the account's email — for a Student that's the system-generated
+        /// login key (StudentLogin.GenerateLoginKey()), never the guardian's own address. Phone
+        /// login was retired with the Parent role: once several students can share one guardian
+        /// phone, a number no longer identifies a single account. Tracked, because a failed
+        /// attempt updates the lockout counters on it.
         /// </summary>
         private async Task<User?> FindLoginUserAsync(string identifier, CancellationToken cancellationToken)
         {
-            var value = identifier.Trim();
-            if (!ParentLogin.LooksLikePhone(value))
-            {
-                var email = value.ToLowerInvariant();
-                return await _unitOfWork.Repository<User>().FirstOrDefaultAsync(u => u.Email == email, cancellationToken);
-            }
-
-            var phone = ParentLogin.NormalizePhone(value)!;
-            var lastFour = phone[^4..];
-            var candidates = (await _unitOfWork.Repository<User>().TrackedQuery()
-                    .Where(u => u.Role == UserRole.Parent && u.Phone != null && u.Phone.Contains(lastFour))
-                    .ToListAsync(cancellationToken))
-                .Where(u => ParentLogin.NormalizePhone(u.Phone) == phone)
-                .ToList();
-            return candidates.Count == 1 ? candidates[0] : null;
+            var email = StudentLogin.ToLoginKey(identifier);
+            return await _unitOfWork.Repository<User>().FirstOrDefaultAsync(u => u.Email == email, cancellationToken);
         }
 
         /// <summary>
         /// Alerts everyone able to reset a PIN (Admins, and Sub Admins with User Management edit)
-        /// in their notification feed — the forgot-PIN path for parents with no email.
+        /// in their notification feed — the forgot-PIN path for a student, whose login key is
+        /// never a real address.
         /// </summary>
-        private async Task NotifyPinResetStaffAsync(User parent, CancellationToken cancellationToken)
+        private async Task NotifyPinResetStaffAsync(User student, CancellationToken cancellationToken)
         {
             var module = PermissionModule.UserManagement.ToString();
             var editors = _unitOfWork.Repository<SubAdminPermission>().Query()
@@ -241,12 +229,12 @@ namespace iucs.ace.application.Services
                     && (u.Role == UserRole.Admin || (u.Role == UserRole.SubAdmin && editors.Contains(u.Id))))
                 .ToListAsync(cancellationToken);
 
-            var name = $"{parent.FirstName} {parent.LastName}".Trim();
-            var subject = $"PIN reset requested: {name} ({parent.Phone})";
+            var name = $"{student.FirstName} {student.LastName}".Trim();
+            var subject = $"PIN reset requested: {name} ({student.Phone})";
             var body =
-                $"<p>{System.Net.WebUtility.HtmlEncode(name)} (mobile {System.Net.WebUtility.HtmlEncode(parent.Phone ?? "")}) " +
-                "tapped <b>Forgot PIN</b> but has no email to receive a reset link.</p>" +
-                "<p>Open <b>Users</b>, find this parent, use <b>Reset PIN</b> and send them the new PIN on WhatsApp.</p>";
+                $"<p>{System.Net.WebUtility.HtmlEncode(name)} (guardian mobile {System.Net.WebUtility.HtmlEncode(student.Phone ?? "")}) " +
+                "tapped <b>Forgot PIN</b> but has no deliverable email on file.</p>" +
+                "<p>Open <b>Users</b>, find this student, use <b>Reset PIN</b> and send them the new PIN on WhatsApp.</p>";
             foreach (var member in staff)
             {
                 await _notificationService.SendEmailAsync(
@@ -256,7 +244,8 @@ namespace iucs.ace.application.Services
 
         public async Task RequestPinResetAsync(ForgotPinRequest request, CancellationToken cancellationToken = default)
         {
-            // Same identifier as the login box: email, or a parent's mobile number.
+            // Same identifier as the login box: the account's email (a student's being its
+            // system-generated login key, not the guardian's own address).
             var user = await FindLoginUserAsync(request.Email, cancellationToken);
 
             // Product decision: reveal whether the identifier has an account (trades away
@@ -264,12 +253,13 @@ namespace iucs.ace.application.Services
             // signal, since silent success was being mistaken for a delivery bug).
             if (user is null || user.Status == UserStatus.Inactive)
             {
-                throw new NotFoundException("We couldn't find an account for that email or mobile number.");
+                throw new NotFoundException("We couldn't find an account for that login.");
             }
 
-            // A WhatsApp-only parent has no email to receive a reset link (and SMS/WhatsApp
-            // sending may be off), so ask the staff who can reset PINs to do it and send the new
-            // one on WhatsApp. The response is identical either way (no account discovery).
+            // A student's login key is never a deliverable address (and SMS/WhatsApp sending
+            // may be off), so ask the staff who can reset PINs to do it and send the new one
+            // on WhatsApp to the guardian. The response is identical either way (no account
+            // discovery).
             if (!ParentLogin.IsDeliverable(user.Email))
             {
                 await NotifyPinResetStaffAsync(user, cancellationToken);
@@ -372,7 +362,7 @@ namespace iucs.ace.application.Services
             {
                 UserRole.Admin => "/admin",
                 UserRole.Teacher => "/teacher",
-                UserRole.Parent => "/parent",
+                UserRole.Student => "/parent",
                 UserRole.AdmissionTeam => "/admission",
                 UserRole.SubAdmin => "/subadmin",
                 _ => "/login",
@@ -383,7 +373,7 @@ namespace iucs.ace.application.Services
         private static string? SystemRoleNameFor(UserRole role) => role switch
         {
             UserRole.Teacher => "teacher",
-            UserRole.Parent => "parent",
+            UserRole.Student => "parent",
             UserRole.AdmissionTeam => "admission",
             _ => null,
         };

@@ -33,7 +33,7 @@ namespace iucs.ace.application.Services
             var records = await query.OrderByDescending(a => a.LeftOn).ToListAsync(cancellationToken);
             var childIds = records.Select(a => a.ChildId).ToList();
             var children = await _unitOfWork.Repository<Child>().Query()
-                .Include(c => c.ParentProfile).ThenInclude(p => p.User)
+                .Include(c => c.StudentProfile).ThenInclude(p => p.User)
                 .Where(c => childIds.Contains(c.Id))
                 .ToDictionaryAsync(c => c.Id, cancellationToken);
 
@@ -155,9 +155,9 @@ namespace iucs.ace.application.Services
                 changesJson: $"{{\"alumni\":\"{request.Status}\",\"batchesLeft\":{enrollments.Count}}}", cancellationToken: cancellationToken);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-            var parent = await _unitOfWork.Repository<ParentProfile>().Query()
+            var parent = await _unitOfWork.Repository<StudentProfile>().Query()
                 .Include(p => p.User)
-                .FirstOrDefaultAsync(p => p.Id == child.ParentProfileId, cancellationToken);
+                .FirstOrDefaultAsync(p => p.Id == child.StudentProfileId, cancellationToken);
             var dto = ToDto(record, child, parent?.User);
             dto.Warnings = warnings;
             return dto;
@@ -185,7 +185,7 @@ namespace iucs.ace.application.Services
 
         private static AlumniDto ToDto(AlumniRecord record, Child child, User? parent = null)
         {
-            parent ??= child.ParentProfile?.User;
+            parent ??= child.StudentProfile?.User;
             return new AlumniDto
             {
                 Id = record.Id,

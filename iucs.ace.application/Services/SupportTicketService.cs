@@ -32,21 +32,21 @@ namespace iucs.ace.application.Services
         }
 
         public async Task<IReadOnlyList<SupportTicketSummaryDto>> ListForParentAsync(
-            Guid parentUserId, CancellationToken cancellationToken = default)
+            Guid studentUserId, CancellationToken cancellationToken = default)
         {
-            return await SummaryQuery(BaseQuery().Where(t => t.ParentUserId == parentUserId), cancellationToken);
+            return await SummaryQuery(BaseQuery().Where(t => t.StudentUserId == studentUserId), cancellationToken);
         }
 
         public async Task<SupportTicketDetailDto> GetForParentAsync(
-            Guid parentUserId, Guid ticketId, CancellationToken cancellationToken = default)
+            Guid studentUserId, Guid ticketId, CancellationToken cancellationToken = default)
         {
             // Someone else's ticket answers 404, not 403, so ids can't be probed for existence.
-            await EnsureParentOwnsAsync(parentUserId, ticketId, cancellationToken);
+            await EnsureParentOwnsAsync(studentUserId, ticketId, cancellationToken);
             return await LoadDetailAsync(ticketId, cancellationToken);
         }
 
         public async Task<SupportTicketDetailDto> CreateAsync(
-            Guid parentUserId, CreateSupportTicketRequest request, CancellationToken cancellationToken = default)
+            Guid studentUserId, CreateSupportTicketRequest request, CancellationToken cancellationToken = default)
         {
             var subject = request.Subject?.Trim() ?? string.Empty;
             var message = request.Message?.Trim() ?? string.Empty;
@@ -56,13 +56,13 @@ namespace iucs.ace.application.Services
             }
 
             var parent = await _unitOfWork.Repository<User>().Query()
-                .FirstOrDefaultAsync(u => u.Id == parentUserId && u.Role == UserRole.Parent, cancellationToken)
+                .FirstOrDefaultAsync(u => u.Id == studentUserId && u.Role == UserRole.Student, cancellationToken)
                 ?? throw new NotFoundException("Parent account not found.");
 
             if (request.ChildId is not null)
             {
                 var ownsChild = await _unitOfWork.Repository<Child>().Query()
-                    .AnyAsync(c => c.Id == request.ChildId && c.ParentProfile.UserId == parentUserId, cancellationToken);
+                    .AnyAsync(c => c.Id == request.ChildId && c.StudentProfile.UserId == studentUserId, cancellationToken);
                 if (!ownsChild)
                 {
                     throw new DomainValidationException("Please pick one of your own children.");
@@ -72,7 +72,7 @@ namespace iucs.ace.application.Services
             var now = DateTime.UtcNow;
             var ticket = new SupportTicket
             {
-                ParentUserId = parentUserId,
+                StudentUserId = studentUserId,
                 ChildId = request.ChildId,
                 Category = request.Category,
                 Subject = subject,
@@ -82,7 +82,7 @@ namespace iucs.ace.application.Services
             };
             ticket.Messages.Add(new SupportTicketMessage
             {
-                AuthorUserId = parentUserId,
+                AuthorUserId = studentUserId,
                 IsStaff = false,
                 Body = message,
             });
@@ -94,10 +94,10 @@ namespace iucs.ace.application.Services
         }
 
         public async Task<SupportTicketDetailDto> ParentReplyAsync(
-            Guid parentUserId, Guid ticketId, ReplySupportTicketRequest request, CancellationToken cancellationToken = default)
+            Guid studentUserId, Guid ticketId, ReplySupportTicketRequest request, CancellationToken cancellationToken = default)
         {
             var message = RequireMessage(request);
-            await EnsureParentOwnsAsync(parentUserId, ticketId, cancellationToken);
+            await EnsureParentOwnsAsync(studentUserId, ticketId, cancellationToken);
 
             var ticket = await TrackedTicketAsync(ticketId, cancellationToken);
             if (ticket.Status is SupportTicketStatus.Resolved or SupportTicketStatus.Closed)
@@ -111,14 +111,14 @@ namespace iucs.ace.application.Services
             await _unitOfWork.Repository<SupportTicketMessage>().AddAsync(new SupportTicketMessage
             {
                 SupportTicketId = ticket.Id,
-                AuthorUserId = parentUserId,
+                AuthorUserId = studentUserId,
                 IsStaff = false,
                 Body = message,
             }, cancellationToken);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
 
             var parent = await _unitOfWork.Repository<User>().Query()
-                .FirstAsync(u => u.Id == parentUserId, cancellationToken);
+                .FirstAsync(u => u.Id == studentUserId, cancellationToken);
             await NotifyStaffAsync("support-ticket-parent-replied", ticket, parent, message, cancellationToken);
             return await LoadDetailAsync(ticket.Id, cancellationToken);
         }
@@ -137,8 +137,8 @@ namespace iucs.ace.application.Services
                 var term = search.Trim().ToLower();
                 query = query.Where(t =>
                     t.Subject.ToLower().Contains(term) ||
-                    t.ParentUser.Email.ToLower().Contains(term) ||
-                    (t.ParentUser.FirstName + " " + t.ParentUser.LastName).ToLower().Contains(term) ||
+                    t.StudentUser.Email.ToLower().Contains(term) ||
+                    (t.StudentUser.FirstName + " " + t.StudentUser.LastName).ToLower().Contains(term) ||
                     (t.Child != null && (t.Child.FirstName + " " + t.Child.LastName).ToLower().Contains(term)));
             }
 
@@ -237,7 +237,7 @@ namespace iucs.ace.application.Services
         // ParentUser, while a bare aggregate (such as the KPI counts) would otherwise retain
         // them. Apply the same visibility rule at the root so counts and rows cannot diverge.
         private IQueryable<SupportTicket> BaseQuery() =>
-            _unitOfWork.Repository<SupportTicket>().Query().Where(t => !t.ParentUser.IsDeleted);
+            _unitOfWork.Repository<SupportTicket>().Query().Where(t => !t.StudentUser.IsDeleted);
 
         private static async Task<IReadOnlyList<SupportTicketSummaryDto>> SummaryQuery(
             IQueryable<SupportTicket> query, CancellationToken cancellationToken)
@@ -250,11 +250,11 @@ namespace iucs.ace.application.Services
                     t.Subject,
                     t.Category,
                     t.Status,
-                    t.ParentUserId,
-                    ParentFirst = t.ParentUser.FirstName,
-                    ParentLast = t.ParentUser.LastName,
-                    ParentEmail = t.ParentUser.Email,
-                    ParentPhone = t.ParentUser.Phone,
+                    t.StudentUserId,
+                    StudentFirst = t.StudentUser.FirstName,
+                    StudentLast = t.StudentUser.LastName,
+                    ParentEmail = t.StudentUser.Email,
+                    ParentPhone = t.StudentUser.Phone,
                     t.ChildId,
                     ChildFirst = t.Child != null ? t.Child.FirstName : null,
                     ChildLast = t.Child != null ? t.Child.LastName : null,
@@ -274,8 +274,8 @@ namespace iucs.ace.application.Services
                 Subject = r.Subject,
                 Category = r.Category,
                 Status = r.Status,
-                ParentUserId = r.ParentUserId,
-                ParentName = $"{r.ParentFirst} {r.ParentLast}".Trim(),
+                StudentUserId = r.StudentUserId,
+                ParentName = $"{r.StudentFirst} {r.StudentLast}".Trim(),
                 ParentEmail = r.ParentEmail,
                 ParentPhone = r.ParentPhone,
                 ChildId = r.ChildId,
@@ -292,7 +292,7 @@ namespace iucs.ace.application.Services
         private async Task<SupportTicketDetailDto> LoadDetailAsync(Guid ticketId, CancellationToken cancellationToken)
         {
             var ticket = await BaseQuery()
-                .Include(t => t.ParentUser)
+                .Include(t => t.StudentUser)
                 .Include(t => t.Child)
                 .Include(t => t.Messages).ThenInclude(m => m.AuthorUser)
                 .AsSplitQuery()
@@ -307,10 +307,10 @@ namespace iucs.ace.application.Services
                 Subject = ticket.Subject,
                 Category = ticket.Category,
                 Status = ticket.Status,
-                ParentUserId = ticket.ParentUserId,
-                ParentName = $"{ticket.ParentUser.FirstName} {ticket.ParentUser.LastName}".Trim(),
-                ParentEmail = ticket.ParentUser.Email,
-                ParentPhone = ticket.ParentUser.Phone,
+                StudentUserId = ticket.StudentUserId,
+                ParentName = $"{ticket.StudentUser.FirstName} {ticket.StudentUser.LastName}".Trim(),
+                ParentEmail = ticket.StudentUser.Email,
+                ParentPhone = ticket.StudentUser.Phone,
                 ChildId = ticket.ChildId,
                 ChildName = ticket.Child is null ? null : $"{ticket.Child.FirstName} {ticket.Child.LastName}".Trim(),
                 AwaitingStaffReply = ticket.AwaitingStaffReply,
@@ -330,9 +330,9 @@ namespace iucs.ace.application.Services
             };
         }
 
-        private async Task EnsureParentOwnsAsync(Guid parentUserId, Guid ticketId, CancellationToken cancellationToken)
+        private async Task EnsureParentOwnsAsync(Guid studentUserId, Guid ticketId, CancellationToken cancellationToken)
         {
-            var owns = await BaseQuery().AnyAsync(t => t.Id == ticketId && t.ParentUserId == parentUserId, cancellationToken);
+            var owns = await BaseQuery().AnyAsync(t => t.Id == ticketId && t.StudentUserId == studentUserId, cancellationToken);
             if (!owns)
             {
                 throw new NotFoundException("Support ticket", ticketId);
@@ -424,7 +424,7 @@ namespace iucs.ace.application.Services
             try
             {
                 var parent = await _unitOfWork.Repository<User>().Query()
-                    .FirstAsync(u => u.Id == ticket.ParentUserId, cancellationToken);
+                    .FirstAsync(u => u.Id == ticket.StudentUserId, cancellationToken);
                 await _notificationService.SendTemplatedEmailAsync(
                     parent.Id, parent.Email, NotificationType.General, "support-ticket-updated",
                     new Dictionary<string, string>

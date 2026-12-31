@@ -41,7 +41,7 @@ namespace iucs.ace.api.Controllers
 
         /// <summary>Visibility rule: a parent sees only their own children's sent reports.</summary>
         [HttpGet("mine")]
-        [Authorize(Roles = nameof(UserRole.Parent))]
+        [Authorize(Roles = nameof(UserRole.Student))]
         public async Task<ActionResult<IReadOnlyList<ProgressReportDto>>> Mine(CancellationToken cancellationToken)
         {
             var userId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);

@@ -34,18 +34,18 @@ namespace iucs.ace.tests
 
         public void Dispose() => _db.Dispose();
 
-        private sealed record Setup(Batch Batch, TeacherProfile Teacher, ParentProfile Parent, Child Child);
+        private sealed record Setup(Batch Batch, TeacherProfile Teacher, StudentProfile Parent, Child Child);
 
         private async Task<Setup> SeedAsync()
         {
             var teacherUser = await _db.SeedUserAsync("t@test.com", "x", UserRole.Teacher);
-            var parentUser = await _db.SeedUserAsync("p@test.com", "x");
+            var studentUser = await _db.SeedUserAsync("p@test.com", "x");
             var teacher = new TeacherProfile { UserId = teacherUser.Id };
-            var parent = new ParentProfile { UserId = parentUser.Id };
+            var parent = new StudentProfile { UserId = studentUser.Id };
             var category = new CourseCategory { Name = "Cat", DepartmentId = WellKnownDepartments.Phonics };
             var course = new Course { CourseCategory = category, Name = "Phonics", Type = CourseType.Group, DurationMinutes = 30, Price = 1, TotalSessions = 20, DepartmentId = WellKnownDepartments.Phonics };
             var batch = new Batch { Course = course, TeacherProfile = teacher, Name = "B1", Capacity = 5 };
-            var child = new Child { ParentProfile = parent, FirstName = "Asha", LastName = "Rao" };
+            var child = new Child { StudentProfile = parent, FirstName = "Asha", LastName = "Rao" };
             _db.Context.AddRange(teacher, category, course, batch, new BatchEnrollment { Batch = batch, Child = child });
             await _db.Context.SaveChangesAsync();
             return new Setup(batch, teacher, parent, child);
@@ -131,11 +131,12 @@ namespace iucs.ace.tests
         private static string Answers(string name) =>
             $$"""{"childName":"{{name}}","dob":"2019-01-01","grade":"1","courseInterest":"Phonics"}""";
 
-        private EnrollmentService Enrollment() => new(_db.UnitOfWork, new AuditLogService(_db.UnitOfWork, _db.CurrentUser), null!, null!, null!);
+        private EnrollmentService Enrollment() => new(
+            _db.UnitOfWork, new AuditLogService(_db.UnitOfWork, _db.CurrentUser), null!, null!, null!);
 
-        private async Task<EnrollmentForm> SeedFormAsync(Setup s, string name, EnrollmentFormStatus status = EnrollmentFormStatus.Rejected, Guid? childId = null)
+        private async Task<EnrollmentForm> SeedFormAsync(string name, EnrollmentFormStatus status = EnrollmentFormStatus.Rejected)
         {
-            var form = new EnrollmentForm { ParentProfileId = s.Parent.Id, ChildId = childId, FormDataJson = Answers(name), Status = status };
+            var form = new EnrollmentForm { GuardianName = "Ravi", GuardianEmail = "ravi@test.com", FormDataJson = Answers(name), Status = status };
             _db.Context.Add(form);
             await _db.Context.SaveChangesAsync();
             return form;
@@ -144,16 +145,18 @@ namespace iucs.ace.tests
         private Task<Dictionary<Guid, EnrollmentForm>> StoredFormsAsync() =>
             _db.Context.Set<EnrollmentForm>().AsNoTracking().ToDictionaryAsync(f => f.Id);
 
+        private static SubmitEnrollmentFormRequest Request(string name, Guid? formId = null) =>
+            new() { FormDataJson = Answers(name), GuardianName = "Ravi", GuardianEmail = "ravi@test.com", FormId = formId };
+
         [Fact]
         public async Task Resubmitting_changes_exactly_the_named_form()
         {
-            var s = await SeedAsync();
-            var one = await SeedFormAsync(s, "One");
-            var two = await SeedFormAsync(s, "Two");
+            var one = await SeedFormAsync("One");
+            var two = await SeedFormAsync("Two");
             foreach (var (target, other) in new[] { (two, one), (one, two) })
             {
                 var before = (await StoredFormsAsync())[other.Id];
-                var result = await Enrollment().SubmitAsync(s.Parent.UserId, new SubmitEnrollmentFormRequest { FormDataJson = Answers("Fixed"), FormId = target.Id });
+                var result = await Enrollment().SubmitAsync(Request("Fixed", target.Id));
 
                 var stored = await StoredFormsAsync();
                 Assert.Equal(target.Id, result.Id);
@@ -164,36 +167,31 @@ namespace iucs.ace.tests
         }
 
         [Fact]
-        public async Task Only_the_callers_own_rejected_form_can_be_named()
+        public async Task Only_a_rejected_form_can_be_resubmitted_by_id()
         {
-            var s = await SeedAsync();
-            var rejected = await SeedFormAsync(s, "One");
-            var submitted = await SeedFormAsync(s, "Two", EnrollmentFormStatus.Submitted);
-            var forChild = await SeedFormAsync(s, "Asha", childId: s.Child.Id);
-            var strangerUser = await _db.SeedUserAsync("other@test.com", "x");
-            _db.Context.Add(new ParentProfile { UserId = strangerUser.Id });
-            await _db.Context.SaveChangesAsync();
-            SubmitEnrollmentFormRequest Request(Guid formId, Guid? childId = null) => new() { FormDataJson = Answers("X"), FormId = formId, ChildId = childId };
+            var rejected = await SeedFormAsync("One");
+            var submitted = await SeedFormAsync("Two", EnrollmentFormStatus.Submitted);
 
-            await Assert.ThrowsAsync<NotFoundException>(() => Enrollment().SubmitAsync(strangerUser.Id, Request(rejected.Id)));
-            await Assert.ThrowsAsync<NotFoundException>(() => Enrollment().SubmitAsync(s.Parent.UserId, Request(Guid.NewGuid())));
-            await Assert.ThrowsAsync<ConflictException>(() => Enrollment().SubmitAsync(s.Parent.UserId, Request(submitted.Id)));
-            await Assert.ThrowsAsync<DomainValidationException>(() => Enrollment().SubmitAsync(s.Parent.UserId, Request(rejected.Id, s.Child.Id)));
+            await Assert.ThrowsAsync<NotFoundException>(() => Enrollment().SubmitAsync(Request("X", Guid.NewGuid())));
+            await Assert.ThrowsAsync<ConflictException>(() => Enrollment().SubmitAsync(Request("X", submitted.Id)));
             Assert.DoesNotContain((await StoredFormsAsync()).Values, f => f.FormDataJson == Answers("X"));
 
-            await Enrollment().SubmitAsync(s.Parent.UserId, Request(forChild.Id, s.Child.Id));
-            Assert.Equal(s.Child.Id, (await StoredFormsAsync())[forChild.Id].ChildId);
+            await Enrollment().SubmitAsync(Request("Fixed", rejected.Id));
+            Assert.Equal(EnrollmentFormStatus.Submitted, (await StoredFormsAsync())[rejected.Id].Status);
         }
 
         [Fact]
-        public async Task Without_a_form_id_a_rejected_form_is_still_reused()
+        public async Task Without_a_form_id_every_submission_is_new()
         {
-            var s = await SeedAsync();
-            var rejected = await SeedFormAsync(s, "One");
-            var request = new SubmitEnrollmentFormRequest { FormDataJson = Answers("Fixed") };
+            var rejected = await SeedFormAsync("One");
+            var request = Request("Fixed");
 
-            Assert.Equal(rejected.Id, (await Enrollment().SubmitAsync(s.Parent.UserId, request)).Id);
-            Assert.NotEqual(rejected.Id, (await Enrollment().SubmitAsync(s.Parent.UserId, request)).Id);
+            var first = await Enrollment().SubmitAsync(request);
+            var second = await Enrollment().SubmitAsync(request);
+
+            Assert.NotEqual(first.Id, second.Id);
+            Assert.NotEqual(rejected.Id, first.Id);
+            Assert.Equal(3, (await StoredFormsAsync()).Count);
         }
 
         // ---- Payout breakdown month ----

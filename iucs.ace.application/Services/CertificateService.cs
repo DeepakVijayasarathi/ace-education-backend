@@ -15,8 +15,8 @@ namespace iucs.ace.application.Services
         Task<List<CertificateDto>> ListAsync(CancellationToken cancellationToken = default);
         Task<CertificateDto> IssueAsync(IssueCertificateRequest request, CancellationToken cancellationToken = default);
         Task RevokeAsync(Guid certificateId, CancellationToken cancellationToken = default);
-        /// <param name="parentUserId">Set for a parent, who may only fetch their own child's live certificate.</param>
-        Task<CertificateDto> GetAsync(Guid certificateId, Guid? parentUserId, CancellationToken cancellationToken = default);
+        /// <param name="studentUserId">Set for a parent, who may only fetch their own child's live certificate.</param>
+        Task<CertificateDto> GetAsync(Guid certificateId, Guid? studentUserId, CancellationToken cancellationToken = default);
         Task<CertificateVerificationDto> VerifyAsync(string code, CancellationToken cancellationToken = default);
     }
 
@@ -96,15 +96,15 @@ namespace iucs.ace.application.Services
             await _unitOfWork.SaveChangesAsync(cancellationToken);
         }
 
-        public async Task<CertificateDto> GetAsync(Guid certificateId, Guid? parentUserId, CancellationToken cancellationToken = default)
+        public async Task<CertificateDto> GetAsync(Guid certificateId, Guid? studentUserId, CancellationToken cancellationToken = default)
         {
             var certificate = await _unitOfWork.Repository<Certificate>().Query()
                 .FirstOrDefaultAsync(c => c.Id == certificateId, cancellationToken)
                 ?? throw new NotFoundException(nameof(Certificate), certificateId);
-            if (parentUserId is not null)
+            if (studentUserId is not null)
             {
                 var own = await _unitOfWork.Repository<iucs.ace.domain.Entities.Users.Child>().Query()
-                    .AnyAsync(c => c.Id == certificate.ChildId && c.ParentProfile.UserId == parentUserId, cancellationToken);
+                    .AnyAsync(c => c.Id == certificate.ChildId && c.StudentProfile.UserId == studentUserId, cancellationToken);
                 if (!own || certificate.RevokedAtUtc != null) throw new NotFoundException(nameof(Certificate), certificateId);
             }
             return ToDto(certificate);

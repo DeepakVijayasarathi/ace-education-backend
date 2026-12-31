@@ -385,21 +385,21 @@ namespace iucs.ace.application.Services
             // which of the requested parents actually exist, and which already have a row
             // for this resource. TrackedQuery so the existing rows below can be mutated
             // in place and persisted by the single SaveChangesAsync at the end.
-            var knownParentIds = await _unitOfWork.Repository<ParentProfile>().Query()
+            var knownParentIds = await _unitOfWork.Repository<StudentProfile>().Query()
                 .Where(p => parentProfileIds.Contains(p.Id))
                 .Select(p => p.Id)
                 .ToListAsync(cancellationToken);
             var knownParentIdSet = knownParentIds.ToHashSet();
 
             var existingByParentId = await accessRepository.TrackedQuery()
-                .Where(a => a.ResourceId == resourceId && parentProfileIds.Contains(a.ParentProfileId))
-                .ToDictionaryAsync(a => a.ParentProfileId, cancellationToken);
+                .Where(a => a.ResourceId == resourceId && parentProfileIds.Contains(a.StudentProfileId))
+                .ToDictionaryAsync(a => a.StudentProfileId, cancellationToken);
 
             foreach (var parentProfileId in parentProfileIds)
             {
                 if (!knownParentIdSet.Contains(parentProfileId))
                 {
-                    throw new NotFoundException(nameof(ParentProfile), parentProfileId);
+                    throw new NotFoundException(nameof(StudentProfile), parentProfileId);
                 }
 
                 existingByParentId.TryGetValue(parentProfileId, out var existing);
@@ -410,7 +410,7 @@ namespace iucs.ace.application.Services
                         new ResourceAccess
                         {
                             ResourceId = resourceId,
-                            ParentProfileId = parentProfileId,
+                            StudentProfileId = parentProfileId,
                             VisibleOnDashboard = request.VisibleOnDashboard,
                         },
                         cancellationToken);

@@ -24,18 +24,18 @@ namespace iucs.ace.api.Controllers
 
         /// <summary>The signed-in member's latest request, or nothing (204).</summary>
         [HttpGet("me")]
-        [Authorize(Roles = "Parent,Teacher")]
+        [Authorize(Roles = "Student,Teacher")]
         public async Task<ActionResult<MyAccountDeletionDto?>> Mine(CancellationToken cancellationToken) =>
             await _service.GetMineAsync(CurrentUserId, cancellationToken) is { } mine ? Ok(mine) : NoContent();
 
         [HttpPost("me")]
-        [Authorize(Roles = "Parent,Teacher")]
+        [Authorize(Roles = "Student,Teacher")]
         [EnableRateLimiting("pin-reset")]
         public async Task<ActionResult<MyAccountDeletionDto>> Request(CreateAccountDeletionRequest request, CancellationToken cancellationToken) =>
             Ok(await _service.RequestAsync(CurrentUserId, request, cancellationToken));
 
         [HttpDelete("me")]
-        [Authorize(Roles = "Parent,Teacher")]
+        [Authorize(Roles = "Student,Teacher")]
         public async Task<IActionResult> Cancel(CancellationToken cancellationToken)
         {
             await _service.CancelAsync(CurrentUserId, cancellationToken);

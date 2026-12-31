@@ -279,7 +279,7 @@ namespace iucs.ace.tests
         {
             var parent = await ParentAsync("9876543210");
             var teacher = await _db.SeedUserAsync($"t-{Guid.NewGuid():N}@test.com", "x", UserRole.Teacher);
-            var child = new Child { ParentProfile = new ParentProfile { UserId = parent.Id }, FirstName = "Kabir", LastName = "Shah" };
+            var child = new Child { StudentProfile = new StudentProfile { UserId = parent.Id }, FirstName = "Kabir", LastName = "Shah" };
             var course = new Course
             {
                 CourseCategory = new CourseCategory { Name = "Phonics", DepartmentId = WellKnownDepartments.Phonics },
@@ -298,7 +298,7 @@ namespace iucs.ace.tests
             var due = IstTime.DateOf(Daytime).AddDays(2);
             var invoice = new Invoice
             {
-                InvoiceNumber = "INV-9", ParentProfileId = child.ParentProfileId, ChildId = child.Id, DepartmentId = WellKnownDepartments.Phonics,
+                InvoiceNumber = "INV-9", StudentProfileId = child.StudentProfileId, ChildId = child.Id, DepartmentId = WellKnownDepartments.Phonics,
                 PaymentAccount = new PaymentAccount { Name = "A", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "test", GatewayAccountRef = "r" },
                 Amount = 12000, AmountPaid = 5000, Status = InvoiceStatus.PartiallyPaid, DueDate = due, IssuedAtUtc = DateTime.UtcNow,
                 Installments = [new() { Sequence = 1, Amount = 4000, DueDate = due.AddDays(-30) }, new() { Sequence = 2, Amount = 8000, DueDate = due }],
@@ -321,7 +321,7 @@ namespace iucs.ace.tests
             var (_, child, _) = await FamilyAsync();
             var invoice = new Invoice
             {
-                InvoiceNumber = "INV-8", ParentProfileId = child.ParentProfileId, DepartmentId = WellKnownDepartments.Phonics,
+                InvoiceNumber = "INV-8", StudentProfileId = child.StudentProfileId, DepartmentId = WellKnownDepartments.Phonics,
                 PaymentAccount = new PaymentAccount { Name = "A", DepartmentId = WellKnownDepartments.Phonics, GatewayProvider = "test", GatewayAccountRef = "r" },
                 Amount = 100, DueDate = IstTime.DateOf(Daytime), IssuedAtUtc = DateTime.UtcNow,
             };

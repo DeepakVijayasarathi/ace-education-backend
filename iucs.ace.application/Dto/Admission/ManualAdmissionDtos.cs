@@ -96,7 +96,7 @@ namespace iucs.ace.application.Dto.Admission
     {
         public DemoBookingDto Booking { get; set; } = null!;
 
-        public Guid ParentUserId { get; set; }
+        public Guid StudentUserId { get; set; }
 
         public Guid ChildId { get; set; }
 

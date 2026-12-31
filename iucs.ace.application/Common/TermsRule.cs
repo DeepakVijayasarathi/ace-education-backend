@@ -14,7 +14,7 @@ namespace iucs.ace.application.Common
     public static class TermsRule
     {
         public static async Task<bool> IsAcceptanceRequiredAsync(
-            IUnitOfWork unitOfWork, ParentProfile? parent, CancellationToken cancellationToken = default)
+            IUnitOfWork unitOfWork, StudentProfile? parent, CancellationToken cancellationToken = default)
         {
             if (parent is null)
             {
@@ -27,7 +27,7 @@ namespace iucs.ace.application.Common
             }
 
             var hasPaidBefore = await unitOfWork.Repository<Invoice>().Query()
-                .AnyAsync(i => i.ParentProfileId == parent.Id && i.AmountPaid > 0, cancellationToken);
+                .AnyAsync(i => i.StudentProfileId == parent.Id && i.AmountPaid > 0, cancellationToken);
             return !hasPaidBefore;
         }
     }

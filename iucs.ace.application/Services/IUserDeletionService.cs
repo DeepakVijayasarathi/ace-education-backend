@@ -18,7 +18,7 @@ namespace iucs.ace.application.Services
 
         /// <summary>Everything a hard-delete of this Parent (and every one of their children)
         /// would remove, without removing anything — powers the confirmation popup.</summary>
-        Task<DataDeletionPreviewDto> PreviewParentDeletionAsync(Guid parentUserId, CancellationToken cancellationToken = default);
+        Task<DataDeletionPreviewDto> PreviewParentDeletionAsync(Guid studentUserId, CancellationToken cancellationToken = default);
 
         /// <summary>Permanently deletes this Student and every row that's actually theirs
         /// (enrollments, invoices/payments/refunds, attendance, engagement, progress reports,
@@ -37,6 +37,6 @@ namespace iucs.ace.application.Services
         /// </summary>
         Task MinimiseDeletionLogAsync(Guid rootEntityId, CancellationToken cancellationToken = default);
 
-        Task DeleteParentAsync(Guid parentUserId, Guid deletedByUserId, CancellationToken cancellationToken = default);
+        Task DeleteParentAsync(Guid studentUserId, Guid deletedByUserId, CancellationToken cancellationToken = default);
     }
 }

@@ -9,7 +9,7 @@ namespace iucs.ace.api.Controllers
     /// <summary>The child-facing screen. Children have no login, so the caller is their parent.</summary>
     [ApiController]
     [Route("api/student-home")]
-    [Authorize(Roles = nameof(UserRole.Parent))]
+    [Authorize(Roles = nameof(UserRole.Student))]
     public class StudentHomeController : ControllerBase
     {
         private readonly IStudentHomeService _studentHome;

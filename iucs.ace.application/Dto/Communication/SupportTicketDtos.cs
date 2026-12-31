@@ -17,7 +17,7 @@ namespace iucs.ace.application.Dto.Communication
 
         public SupportTicketStatus Status { get; set; }
 
-        public Guid ParentUserId { get; set; }
+        public Guid StudentUserId { get; set; }
 
         public string ParentName { get; set; } = null!;
 

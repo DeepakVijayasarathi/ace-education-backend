@@ -33,10 +33,10 @@ namespace iucs.ace.application.Services
         }
 
         public async Task<IReadOnlyList<PendingParentFeedbackDto>> GetPendingAsync(
-            Guid parentUserId, CancellationToken cancellationToken = default)
+            Guid studentUserId, CancellationToken cancellationToken = default)
         {
             var user = await _unitOfWork.Repository<User>().Query()
-                .FirstOrDefaultAsync(u => u.Id == parentUserId, cancellationToken)
+                .FirstOrDefaultAsync(u => u.Id == studentUserId, cancellationToken)
                 ?? throw new NotFoundException("User not found.");
 
             var since = DateTime.UtcNow - PromptWindow;
@@ -45,9 +45,13 @@ namespace iucs.ace.application.Services
             // Demos: a booking has no User/Child row, so it's matched to the parent by email --
             // the same link ParentJoinedAtUtc's capture uses.
             var email = user.Email.ToLower();
+            var guardianEmail = (await _unitOfWork.Repository<StudentProfile>().Query()
+                .Where(p => p.UserId == studentUserId)
+                .Select(p => p.GuardianEmail)
+                .FirstOrDefaultAsync(cancellationToken))?.ToLower();
             var demos = await _unitOfWork.Repository<DemoBooking>().Query()
                 .Include(d => d.ClassSession)
-                .Where(d => d.ParentEmail.ToLower() == email
+                .Where(d => (d.ParentEmail.ToLower() == email || (guardianEmail != null && d.ParentEmail.ToLower() == guardianEmail))
                             && d.ClassSession != null
                             && d.ClassSession.Status == SessionStatus.Completed
                             && (d.ClassSession.ActualEndAtUtc ?? d.ClassSession.ScheduledEndAtUtc) >= since)
@@ -72,7 +76,7 @@ namespace iucs.ace.application.Services
             var enrollments = await _unitOfWork.Repository<BatchEnrollment>().Query()
                 .Include(e => e.Child)
                 .Include(e => e.Batch).ThenInclude(b => b.Course)
-                .Where(e => e.Child.ParentProfile.UserId == parentUserId
+                .Where(e => e.Child.StudentProfile.UserId == studentUserId
                             && e.Status != EnrollmentStatus.Withdrawn
                             && e.Batch.CompletedAtUtc != null
                             && e.Batch.CompletedAtUtc >= since)
@@ -101,15 +105,15 @@ namespace iucs.ace.application.Services
         }
 
         public async Task SubmitAsync(
-            Guid parentUserId, SubmitParentFeedbackRequest request, CancellationToken cancellationToken = default)
+            Guid studentUserId, SubmitParentFeedbackRequest request, CancellationToken cancellationToken = default)
         {
             var user = await _unitOfWork.Repository<User>().Query()
-                .FirstOrDefaultAsync(u => u.Id == parentUserId, cancellationToken)
+                .FirstOrDefaultAsync(u => u.Id == studentUserId, cancellationToken)
                 ?? throw new NotFoundException("User not found.");
 
             // Ownership + "is it actually over" are checked against the same rules that produce
             // the prompt, so a parent can only rate their own finished demo / completed course.
-            var pending = await GetPendingAsync(parentUserId, cancellationToken);
+            var pending = await GetPendingAsync(studentUserId, cancellationToken);
             var match = request.Kind == ParentFeedbackKind.Demo
                 ? pending.FirstOrDefault(p => p.Kind == ParentFeedbackKind.Demo && p.DemoBookingId == request.DemoBookingId)
                 : pending.FirstOrDefault(p => p.Kind == ParentFeedbackKind.CourseCompletion
@@ -123,7 +127,7 @@ namespace iucs.ace.application.Services
             await _unitOfWork.Repository<ParentFeedback>().AddAsync(new ParentFeedback
             {
                 Kind = request.Kind,
-                ParentUserId = parentUserId,
+                StudentUserId = studentUserId,
                 Rating = request.Rating,
                 Comment = comment,
                 DemoBookingId = match.DemoBookingId,
@@ -140,7 +144,7 @@ namespace iucs.ace.application.Services
             ParentFeedbackKind? kind, CancellationToken cancellationToken = default)
         {
             var query = _unitOfWork.Repository<ParentFeedback>().Query()
-                .Include(f => f.ParentUser)
+                .Include(f => f.StudentUser)
                 .Include(f => f.DemoBooking).ThenInclude(d => d!.Department)
                 .Include(f => f.Batch).ThenInclude(b => b!.Course)
                 .Include(f => f.Child)
@@ -155,8 +159,8 @@ namespace iucs.ace.application.Services
             {
                 Id = f.Id,
                 Kind = f.Kind,
-                ParentName = $"{f.ParentUser.FirstName} {f.ParentUser.LastName}".Trim(),
-                ParentEmail = f.ParentUser.Email,
+                ParentName = $"{f.StudentUser.FirstName} {f.StudentUser.LastName}".Trim(),
+                ParentEmail = f.StudentUser.Email,
                 ChildName = f.Kind == ParentFeedbackKind.Demo
                     ? f.DemoBooking?.ChildName ?? "—"
                     : f.Child is null ? "—" : $"{f.Child.FirstName} {f.Child.LastName}".Trim(),

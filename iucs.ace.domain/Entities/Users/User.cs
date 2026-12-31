@@ -7,8 +7,8 @@ using Microsoft.EntityFrameworkCore;
 namespace iucs.ace.domain.Entities.Users
 {
     /// <summary>
-    /// Login identity for every role. Parents and teachers carry an additional
-    /// 1:1 profile; students never log in directly (they join via the parent account).
+    /// Login identity for every role. Students and teachers carry an additional
+    /// 1:1 profile; a student's Email holds their generated Student ID, not a real address.
     /// </summary>
     [Index(nameof(Email), IsUnique = true)]
     // Role (alone) and Role+Status together are the two shapes actually filtered on —
@@ -99,7 +99,7 @@ namespace iucs.ace.domain.Entities.Users
 
         public RoleDefinition? RoleDefinition { get; set; }
 
-        public ParentProfile? ParentProfile { get; set; }
+        public StudentProfile? StudentProfile { get; set; }
 
         public TeacherProfile? TeacherProfile { get; set; }
     }

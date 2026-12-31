@@ -14,9 +14,9 @@ namespace iucs.ace.domain.Entities.Communication
 
         public BulkEmailRecipient BulkEmailRecipient { get; set; } = null!;
 
-        public Guid ParentUserId { get; set; }
+        public Guid StudentUserId { get; set; }
 
-        public User ParentUser { get; set; } = null!;
+        public User StudentUser { get; set; } = null!;
 
         [MaxLength(4000)]
         public string Message { get; set; } = null!;

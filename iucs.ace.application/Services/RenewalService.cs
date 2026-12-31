@@ -12,7 +12,7 @@ namespace iucs.ace.application.Services
     public class RenewalDto
     {
         public Guid ChildId { get; set; }
-        public Guid ParentUserId { get; set; }
+        public Guid StudentUserId { get; set; }
         public string ChildName { get; set; } = null!;
         public string ParentName { get; set; } = null!;
         public string Email { get; set; } = null!;
@@ -73,8 +73,8 @@ namespace iucs.ace.application.Services
                 .Select(s => new
                 {
                     s.ChildId, s.Child.FirstName, s.Child.LastName,
-                    UserId = s.ParentProfile.User.Id, ParentFirst = s.ParentProfile.User.FirstName, ParentLast = s.ParentProfile.User.LastName,
-                    s.ParentProfile.User.Email, s.ParentProfile.User.Phone,
+                    UserId = s.StudentProfile.User.Id, StudentFirst = s.StudentProfile.User.FirstName, StudentLast = s.StudentProfile.User.LastName,
+                    s.StudentProfile.User.Email, s.StudentProfile.User.Phone,
                     Plan = s.PackagePlan.Name, s.EndDate,
                 })
                 .ToListAsync(cancellationToken);
@@ -99,22 +99,22 @@ namespace iucs.ace.application.Services
                 .Select(e => new
                 {
                     e.BatchId, e.ChildId, e.Child.FirstName, e.Child.LastName,
-                    UserId = e.Child.ParentProfile.User.Id, ParentFirst = e.Child.ParentProfile.User.FirstName, ParentLast = e.Child.ParentProfile.User.LastName,
-                    e.Child.ParentProfile.User.Email, e.Child.ParentProfile.User.Phone,
+                    UserId = e.Child.StudentProfile.User.Id, StudentFirst = e.Child.StudentProfile.User.FirstName, StudentLast = e.Child.StudentProfile.User.LastName,
+                    e.Child.StudentProfile.User.Email, e.Child.StudentProfile.User.Phone,
                 })
                 .ToListAsync(cancellationToken);
 
             var due = plans.Select(p => new RenewalDto
             {
-                ChildId = p.ChildId, ParentUserId = p.UserId, Kind = "Plan",
-                ChildName = $"{p.FirstName} {p.LastName}".Trim(), ParentName = $"{p.ParentFirst} {p.ParentLast}".Trim(),
+                ChildId = p.ChildId, StudentUserId = p.UserId, Kind = "Plan",
+                ChildName = $"{p.FirstName} {p.LastName}".Trim(), ParentName = $"{p.StudentFirst} {p.StudentLast}".Trim(),
                 Email = p.Email, Phone = p.Phone,
                 Detail = $"The {p.Plan} plan for {p.FirstName} ends on {p.EndDate:d MMMM yyyy}.",
             })
             .Concat(members.Select(m => new RenewalDto
             {
-                ChildId = m.ChildId, ParentUserId = m.UserId, Kind = "Classes",
-                ChildName = $"{m.FirstName} {m.LastName}".Trim(), ParentName = $"{m.ParentFirst} {m.ParentLast}".Trim(),
+                ChildId = m.ChildId, StudentUserId = m.UserId, Kind = "Classes",
+                ChildName = $"{m.FirstName} {m.LastName}".Trim(), ParentName = $"{m.StudentFirst} {m.StudentLast}".Trim(),
                 Email = m.Email, Phone = m.Phone,
                 Detail = low[m.BatchId].Left == 0
                     ? $"{m.FirstName} has no more classes scheduled in {low[m.BatchId].Name}."
@@ -122,7 +122,7 @@ namespace iucs.ace.application.Services
             }))
             .ToList();
 
-            var userIds = due.Select(d => d.ParentUserId).Distinct().ToList();
+            var userIds = due.Select(d => d.StudentUserId).Distinct().ToList();
             var sent = await _unitOfWork.Repository<Notification>().Query()
                 .Where(n => n.TemplateKey == TemplateKey && userIds.Contains(n.RecipientUserId) && n.Status != NotificationStatus.Failed)
                 .Select(n => new { n.RecipientUserId, n.Subject, n.CreatedAtUtc })
@@ -130,7 +130,7 @@ namespace iucs.ace.application.Services
             foreach (var row in due)
             {
                 row.LastRemindedAtUtc = sent
-                    .Where(n => n.RecipientUserId == row.ParentUserId && (n.Subject ?? "").Contains(row.ChildName.Split(' ')[0]))
+                    .Where(n => n.RecipientUserId == row.StudentUserId && (n.Subject ?? "").Contains(row.ChildName.Split(' ')[0]))
                     .Select(n => (DateTime?)n.CreatedAtUtc)
                     .Max();
             }
@@ -183,7 +183,7 @@ namespace iucs.ace.application.Services
         private async Task SendAsync(RenewalDto row, CancellationToken cancellationToken)
         {
             await _notifications.SendTemplatedEmailAsync(
-                row.ParentUserId,
+                row.StudentUserId,
                 row.Email,
                 NotificationType.PaymentReminder,
                 TemplateKey,

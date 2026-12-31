@@ -22,9 +22,9 @@ namespace iucs.ace.domain.Entities.Admission
     {
         public ParentFeedbackKind Kind { get; set; }
 
-        public Guid ParentUserId { get; set; }
+        public Guid StudentUserId { get; set; }
 
-        public User ParentUser { get; set; } = null!;
+        public User StudentUser { get; set; } = null!;
 
         /// <summary>1 (poor) to 5 (excellent).</summary>
         public int Rating { get; set; }

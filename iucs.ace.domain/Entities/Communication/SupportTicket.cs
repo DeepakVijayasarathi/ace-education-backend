@@ -12,13 +12,13 @@ namespace iucs.ace.domain.Entities.Communication
     /// between families and the team, so every conversation stays on record. Any staff user
     /// with SupportTickets:View sees every ticket — there is no per-RM assignment yet.
     /// </summary>
-    [Index(nameof(ParentUserId), nameof(LastActivityAtUtc))]
+    [Index(nameof(StudentUserId), nameof(LastActivityAtUtc))]
     [Index(nameof(Status), nameof(LastActivityAtUtc))]
     public class SupportTicket : AuditEntity
     {
-        public Guid ParentUserId { get; set; }
+        public Guid StudentUserId { get; set; }
 
-        public User ParentUser { get; set; } = null!;
+        public User StudentUser { get; set; } = null!;
 
         /// <summary>The child the concern is about, when the parent picked one.</summary>
         public Guid? ChildId { get; set; }

@@ -145,7 +145,7 @@ namespace iucs.ace.application.Services
                 ? []
                 : await _unitOfWork.Repository<BatchEnrollment>().Query()
                     .Where(e => batchIds.Contains(e.BatchId) && e.Status == EnrollmentStatus.Active)
-                    .Select(e => new { e.BatchId, e.Child.FirstName, e.Child.LastName, ParentTimeZone = e.Child.ParentProfile.User.TimeZoneId })
+                    .Select(e => new { e.BatchId, e.Child.FirstName, e.Child.LastName, ParentTimeZone = e.Child.StudentProfile.User.TimeZoneId })
                     .ToListAsync(cancellationToken);
             var namesByBatch = batchStudents
                 .GroupBy(e => e.BatchId)
@@ -587,7 +587,7 @@ namespace iucs.ace.application.Services
         }
 
         public async Task<ClassSessionDto> CancelByParentAsync(
-            Guid parentUserId,
+            Guid studentUserId,
             Guid sessionId,
             string reason,
             CancellationToken cancellationToken = default)
@@ -599,7 +599,7 @@ namespace iucs.ace.application.Services
             }
 
             var parent = await _unitOfWork.Repository<User>().Query()
-                .FirstOrDefaultAsync(u => u.Id == parentUserId && u.Role == UserRole.Parent, cancellationToken)
+                .FirstOrDefaultAsync(u => u.Id == studentUserId && u.Role == UserRole.Student, cancellationToken)
                 ?? throw new NotFoundException("Parent account not found.");
 
             var session = await _unitOfWork.Repository<ClassSession>().TrackedQuery()
@@ -616,9 +616,9 @@ namespace iucs.ace.application.Services
 
             var enrolled = await _unitOfWork.Repository<BatchEnrollment>().Query()
                 .Where(e => e.BatchId == batchId && e.Status == EnrollmentStatus.Active)
-                .Select(e => new { e.ChildId, ParentUserId = e.Child.ParentProfile.UserId, e.Child.FirstName, e.Child.LastName })
+                .Select(e => new { e.ChildId, StudentUserId = e.Child.StudentProfile.UserId, e.Child.FirstName, e.Child.LastName })
                 .ToListAsync(cancellationToken);
-            var mine = enrolled.Where(e => e.ParentUserId == parentUserId).ToList();
+            var mine = enrolled.Where(e => e.StudentUserId == studentUserId).ToList();
             if (mine.Count == 0)
             {
                 throw new NotFoundException(nameof(ClassSession), sessionId);
@@ -654,7 +654,7 @@ namespace iucs.ace.application.Services
 
             // T&C §7: a group class is cancelled only when every enrolled child has cancelled;
             // a 1:1 (or siblings-only) class is the family's own and is cancelled outright.
-            var isGroupClass = enrolled.Any(e => e.ParentUserId != parentUserId);
+            var isGroupClass = enrolled.Any(e => e.StudentUserId != studentUserId);
             var cancelWholeClass = !isGroupClass;
             headline = string.Empty;
             outcome = string.Empty;
@@ -1044,15 +1044,15 @@ namespace iucs.ace.application.Services
                 .Select(e => new
                 {
                     ChildName = e.Child.FirstName,
-                    ParentUserId = e.Child.ParentProfile.User.Id,
-                    ParentEmail = e.Child.ParentProfile.User.Email,
+                    StudentUserId = e.Child.StudentProfile.User.Id,
+                    ParentEmail = e.Child.StudentProfile.User.Email,
                 })
                 .ToListAsync(cancellationToken);
 
             foreach (var parent in parents)
             {
                 await _notificationService.SendTemplatedEmailAsync(
-                    parent.ParentUserId,
+                    parent.StudentUserId,
                     parent.ParentEmail,
                     NotificationType.PerformanceSummary,
                     "class-summary",
@@ -2458,13 +2458,13 @@ namespace iucs.ace.application.Services
             }
 
             var userId = _currentUser.UserId;
-            var isParent = await _unitOfWork.Repository<User>().ExistsAsync(
-                u => u.Id == userId && u.Role == UserRole.Parent, cancellationToken);
+            var isStudent = await _unitOfWork.Repository<User>().ExistsAsync(
+                u => u.Id == userId && u.Role == UserRole.Student, cancellationToken);
             var allowed = session.BatchId is not { } batchId
                 ? 0
                 : await _unitOfWork.Repository<BatchEnrollment>().Query()
                     .Where(e => e.BatchId == batchId && e.Status == EnrollmentStatus.Active && childIds.Contains(e.ChildId)
-                        && (!isParent || e.Child.ParentProfile.UserId == userId))
+                        && (!isStudent || e.Child.StudentProfile.UserId == userId))
                     .Select(e => e.ChildId).Distinct().CountAsync(cancellationToken);
             if (allowed != childIds.Count)
             {
@@ -2514,7 +2514,7 @@ namespace iucs.ace.application.Services
                     .ExistsAsync(t => t.Id == session.TeacherProfileId && t.UserId == userId, cancellationToken);
             }
 
-            if (user.Role == UserRole.Parent && session.BatchId.HasValue)
+            if (user.Role == UserRole.Student && session.BatchId.HasValue)
             {
                 // Active only: a withdrawn/completed enrollment must not keep live-room
                 // access — mirrors AcademicOpsService.CaptureJoinAttendanceAsync's own filter,
@@ -2522,8 +2522,8 @@ namespace iucs.ace.application.Services
                 // non-active enrollment even though the room let them in).
                 var enrolledChildren = await _unitOfWork.Repository<BatchEnrollment>().Query()
                     .Where(e => e.BatchId == session.BatchId.Value && e.Status == EnrollmentStatus.Active)
-                    .Join(_unitOfWork.Repository<Child>().Query(), e => e.ChildId, c => c.Id, (e, c) => new { c.Id, c.ParentProfileId, ParentUserId = c.ParentProfile.UserId })
-                    .Where(c => c.ParentUserId == userId)
+                    .Join(_unitOfWork.Repository<Child>().Query(), e => e.ChildId, c => c.Id, (e, c) => new { c.Id, c.StudentProfileId, StudentUserId = c.StudentProfile.UserId })
+                    .Where(c => c.StudentUserId == userId)
                     .ToListAsync(cancellationToken);
                 if (enrolledChildren.Count == 0)
                 {
@@ -2537,7 +2537,7 @@ namespace iucs.ace.application.Services
                 // suspended -- a sibling sharing the batch with fees current still gets in.
                 foreach (var child in enrolledChildren)
                 {
-                    if (!await SuspensionCheck.IsChildBlockedAsync(_unitOfWork, child.ParentProfileId, child.Id, cancellationToken))
+                    if (!await SuspensionCheck.IsChildBlockedAsync(_unitOfWork, child.StudentProfileId, child.Id, cancellationToken))
                     {
                         return true;
                     }
@@ -2549,7 +2549,7 @@ namespace iucs.ace.application.Services
             // an account yet), so a registered parent joining their own demo is matched by
             // email instead of a BatchEnrollment. Covers both the primary contact and any
             // additional invited parent/guardian on the booking (DemoParticipant.Email).
-            if (user.Role == UserRole.Parent && session.BatchId is null && !string.IsNullOrWhiteSpace(user.Email))
+            if (user.Role == UserRole.Student && session.BatchId is null && !string.IsNullOrWhiteSpace(user.Email))
             {
                 return await _unitOfWork.Repository<DemoBooking>().Query()
                     .Where(b => b.ClassSessionId == session.Id)
@@ -2669,7 +2669,7 @@ namespace iucs.ace.application.Services
         /// over and one of their children (enrolled in that class's batch) has another class on
         /// right now, that is the class they meant. Returns null when there is nothing to redirect.
         /// </summary>
-        private async Task<ClassSession?> FindChildsClassOnNowAsync(ClassSession asked, Guid parentUserId, CancellationToken cancellationToken)
+        private async Task<ClassSession?> FindChildsClassOnNowAsync(ClassSession asked, Guid studentUserId, CancellationToken cancellationToken)
         {
             var now = DateTime.UtcNow;
             var isOver = asked.Status == SessionStatus.Completed
@@ -2682,8 +2682,8 @@ namespace iucs.ace.application.Services
             var childIds = await _unitOfWork.Repository<BatchEnrollment>().Query()
                 .Where(e => e.BatchId == batchId && e.Status == EnrollmentStatus.Active)
                 .Join(_unitOfWork.Repository<Child>().Query(), e => e.ChildId, c => c.Id, (e, c) => c)
-                .Join(_unitOfWork.Repository<ParentProfile>().Query(), c => c.ParentProfileId, p => p.Id, (c, p) => new { c.Id, p.UserId })
-                .Where(x => x.UserId == parentUserId)
+                .Join(_unitOfWork.Repository<StudentProfile>().Query(), c => c.StudentProfileId, p => p.Id, (c, p) => new { c.Id, p.UserId })
+                .Where(x => x.UserId == studentUserId)
                 .Select(x => x.Id)
                 .ToListAsync(cancellationToken);
             if (childIds.Count == 0)
@@ -2740,7 +2740,7 @@ namespace iucs.ace.application.Services
                 throw new ForbiddenException("You do not have access to this session.");
             }
 
-            if (user.Role == UserRole.Parent
+            if (user.Role == UserRole.Student
                 && await FindChildsClassOnNowAsync(session, userId, cancellationToken) is ClassSession onNow)
             {
                 session = onNow;
@@ -2806,7 +2806,7 @@ namespace iucs.ace.application.Services
             // moderator and the waiting room never switched on. A parent/student therefore gets
             // no join token until the teacher is in the class; the classroom screen keeps asking
             // until she arrives, and from then on the lobby holds them until she lets them in.
-            if (user.Role == UserRole.Parent && !IsTeacherInClassroom(session.Id))
+            if (user.Role == UserRole.Student && !IsTeacherInClassroom(session.Id))
             {
                 throw new ConflictException("Waiting for the teacher to start the class. You'll be let in once the teacher is in the room.");
             }
@@ -2856,7 +2856,7 @@ namespace iucs.ace.application.Services
                 // waved in from the waiting room too. Such a name falls back to a manual admit.
                 var firstNames = staff.Select(n => n.Split(' ')[0].ToLower()).Distinct().ToList();
                 var nonStaff = (await _unitOfWork.Repository<User>().Query()
-                        .Where(u => (u.Role == UserRole.Parent || u.Role == UserRole.Teacher) && firstNames.Contains(u.FirstName.ToLower()))
+                        .Where(u => (u.Role == UserRole.Student || u.Role == UserRole.Teacher) && firstNames.Contains(u.FirstName.ToLower()))
                         .Select(u => new { u.FirstName, u.LastName })
                         .ToListAsync(cancellationToken))
                     .Select(u => $"{u.FirstName} {u.LastName}".Trim())
@@ -2903,8 +2903,8 @@ namespace iucs.ace.application.Services
             return await _unitOfWork.Repository<BatchEnrollment>().Query()
                 .Where(e => e.BatchId == batchId && e.Status == EnrollmentStatus.Active)
                 .Join(_unitOfWork.Repository<Child>().Query(), e => e.ChildId, c => c.Id, (e, c) => c)
-                .Join(_unitOfWork.Repository<ParentProfile>().Query(), c => c.ParentProfileId, p => p.Id, (c, p) => new { Child = c, ParentUserId = p.UserId })
-                .Join(_unitOfWork.Repository<User>().Query(), cp => cp.ParentUserId, u => u.Id, (cp, u) => new GuestLinkStudentDto
+                .Join(_unitOfWork.Repository<StudentProfile>().Query(), c => c.StudentProfileId, p => p.Id, (c, p) => new { Child = c, StudentUserId = p.UserId })
+                .Join(_unitOfWork.Repository<User>().Query(), cp => cp.StudentUserId, u => u.Id, (cp, u) => new GuestLinkStudentDto
                 {
                     ChildId = cp.Child.Id,
                     ChildName = (cp.Child.FirstName + " " + cp.Child.LastName).Trim(),

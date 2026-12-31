@@ -75,12 +75,12 @@ namespace iucs.ace.application.Services
             // legitimately name a student who isn't the caller, and IsSessionParticipantAsync's
             // own Parent branch already guarantees session.BatchId is set for this caller to
             // have gotten this far, so there's always a batch to check enrollment against).
-            if (caller.Role == UserRole.Parent && request.Kind == AwardKind.Star && request.SessionId.HasValue)
+            if (caller.Role == UserRole.Student && request.Kind == AwardKind.Star && request.SessionId.HasValue)
             {
                 var session = await _unitOfWork.Repository<ClassSession>().GetByIdAsync(request.SessionId.Value, cancellationToken);
                 var ownChildNames = session?.BatchId is Guid batchId
                     ? await _unitOfWork.Repository<Child>().Query()
-                        .Where(c => c.ParentProfile.UserId == callerUserId)
+                        .Where(c => c.StudentProfile.UserId == callerUserId)
                         .Join(
                             _unitOfWork.Repository<BatchEnrollment>().Query().Where(e => e.BatchId == batchId),
                             c => c.Id,

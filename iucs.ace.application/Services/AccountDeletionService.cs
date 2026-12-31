@@ -44,7 +44,7 @@ namespace iucs.ace.application.Services
             _teacherDetails = teacherDetails;
         }
 
-        private static bool CanRequest(UserRole role) => role is UserRole.Parent or UserRole.Teacher;
+        private static bool CanRequest(UserRole role) => role is UserRole.Student or UserRole.Teacher;
 
         public async Task<MyAccountDeletionDto?> GetMineAsync(Guid userId, CancellationToken cancellationToken = default)
         {
@@ -272,7 +272,7 @@ namespace iucs.ace.application.Services
         private async Task<User?> FindAccountAsync(string contact, bool isPhone, CancellationToken cancellationToken)
         {
             var users = _unitOfWork.Repository<User>().Query()
-                .Where(u => u.Role == UserRole.Parent || u.Role == UserRole.Teacher);
+                .Where(u => u.Role == UserRole.Student || u.Role == UserRole.Teacher);
             if (!isPhone)
             {
                 return await users.FirstOrDefaultAsync(u => u.Email == contact, cancellationToken);
@@ -304,8 +304,8 @@ namespace iucs.ace.application.Services
         }
 
         private async Task<bool> HasParentProfileAsync(User user, CancellationToken cancellationToken) =>
-            user.Role == UserRole.Parent
-            && await _unitOfWork.Repository<ParentProfile>().Query().AnyAsync(p => p.UserId == user.Id, cancellationToken);
+            user.Role == UserRole.Student
+            && await _unitOfWork.Repository<StudentProfile>().Query().AnyAsync(p => p.UserId == user.Id, cancellationToken);
 
         private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 

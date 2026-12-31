@@ -159,7 +159,7 @@ namespace iucs.ace.application.Services
             {
                 var term = search.Trim().ToLowerInvariant();
                 query = query.Where(c => (c.FirstName + " " + c.LastName).ToLower().Contains(term)
-                    || (c.ParentProfile.User.FirstName + " " + c.ParentProfile.User.LastName).ToLower().Contains(term));
+                    || (c.StudentProfile.User.FirstName + " " + c.StudentProfile.User.LastName).ToLower().Contains(term));
             }
 
             var rows = await query
@@ -169,7 +169,7 @@ namespace iucs.ace.application.Services
                 {
                     c.Id,
                     Name = c.FirstName + " " + c.LastName,
-                    Parent = c.ParentProfile.User.FirstName + " " + c.ParentProfile.User.LastName,
+                    Parent = c.StudentProfile.User.FirstName + " " + c.StudentProfile.User.LastName,
                 })
                 .ToListAsync(cancellationToken);
             return rows.Select(r => new ScholarshipChildDto { Id = r.Id, Name = r.Name.Trim(), ParentName = r.Parent.Trim() }).ToList();

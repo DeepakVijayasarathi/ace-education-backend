@@ -119,7 +119,7 @@ namespace iucs.ace.api.Services
                 {
                     var enrolments = await unitOfWork.Repository<BatchEnrollment>().Query()
                         .Where(e => batchIds.Contains(e.BatchId) && e.Status == EnrollmentStatus.Active)
-                        .Select(e => new { e.BatchId, e.ChildId, User = e.Child.ParentProfile.User })
+                        .Select(e => new { e.BatchId, e.ChildId, User = e.Child.StudentProfile.User })
                         .ToListAsync(cancellationToken);
                     parentUsersByBatchId = enrolments
                         .GroupBy(e => e.BatchId)

@@ -463,8 +463,8 @@ namespace iucs.ace.application.Services
                     PaidAtUtc = t.PaidAtUtc!.Value,
                     Amount = t.Amount * t.Invoice.InrRate,
                     t.Invoice.InvoiceNumber,
-                    ParentFirst = t.Invoice.ParentProfile.User.FirstName,
-                    ParentLast = t.Invoice.ParentProfile.User.LastName,
+                    StudentFirst = t.Invoice.StudentProfile.User.FirstName,
+                    StudentLast = t.Invoice.StudentProfile.User.LastName,
                     ChildFirst = t.Invoice.Child != null ? t.Invoice.Child.FirstName : null,
                     ChildLast = t.Invoice.Child != null ? t.Invoice.Child.LastName : null,
                     t.Method,
@@ -491,7 +491,7 @@ namespace iucs.ace.application.Services
                         PaidAtUtc = DateTime.SpecifyKind(p.PaidAtUtc, DateTimeKind.Utc),
                         Amount = p.Amount,
                         InvoiceNumber = p.InvoiceNumber,
-                        ParentName = $"{p.ParentFirst} {p.ParentLast}".Trim(),
+                        ParentName = $"{p.StudentFirst} {p.StudentLast}".Trim(),
                         ChildName = p.ChildFirst is null ? null : $"{p.ChildFirst} {p.ChildLast}".Trim(),
                         Method = p.Method?.ToString(),
                     })
@@ -816,14 +816,14 @@ namespace iucs.ace.application.Services
         }
 
         public async Task ReplyToBulkEmailAsync(
-            Guid parentUserId, Guid bulkEmailRecipientId, ReplyToBulkEmailRequest request, CancellationToken cancellationToken = default)
+            Guid studentUserId, Guid bulkEmailRecipientId, ReplyToBulkEmailRequest request, CancellationToken cancellationToken = default)
         {
             var recipient = await _unitOfWork.Repository<BulkEmailRecipient>().Query()
                 .Include(r => r.Reply)
                 .FirstOrDefaultAsync(r => r.Id == bulkEmailRecipientId, cancellationToken)
                 ?? throw new NotFoundException(nameof(BulkEmailRecipient), bulkEmailRecipientId);
 
-            if (recipient.RecipientUserId != parentUserId)
+            if (recipient.RecipientUserId != studentUserId)
             {
                 throw new DomainValidationException("This Bulk Email wasn't sent to you.");
             }
@@ -837,7 +837,7 @@ namespace iucs.ace.application.Services
                 new BulkEmailReply
                 {
                     BulkEmailRecipientId = bulkEmailRecipientId,
-                    ParentUserId = parentUserId,
+                    StudentUserId = studentUserId,
                     Message = request.Message.Trim(),
                     RepliedAtUtc = DateTime.UtcNow,
                 },
@@ -856,13 +856,13 @@ namespace iucs.ace.application.Services
             {
                 return await _unitOfWork.Repository<BatchEnrollment>().Query()
                     .Where(e => e.BatchId == batchId.Value && e.Status == EnrollmentStatus.Active)
-                    .Select(e => e.Child.ParentProfile.User)
+                    .Select(e => e.Child.StudentProfile.User)
                     .Distinct()
                     .ToListAsync(cancellationToken);
             }
 
             return await _unitOfWork.Repository<User>().Query()
-                .Where(u => u.Role == UserRole.Parent && u.Status == UserStatus.Active)
+                .Where(u => u.Role == UserRole.Student && u.Status == UserStatus.Active)
                 .ToListAsync(cancellationToken);
         }
 

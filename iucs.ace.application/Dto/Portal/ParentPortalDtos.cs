@@ -64,7 +64,7 @@ namespace iucs.ace.application.Dto.Portal
 
     public class ParentDashboardDto
     {
-        public Guid ParentProfileId { get; set; }
+        public Guid StudentProfileId { get; set; }
 
         public bool EnrollmentFormCompleted { get; set; }
 

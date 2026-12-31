@@ -31,7 +31,7 @@ namespace iucs.ace.application.Services
         {
             var overdue = await _unitOfWork.Repository<Invoice>().Query()
                 .Where(i => i.Status == InvoiceStatus.Overdue)
-                .Include(i => i.ParentProfile).ThenInclude(p => p.User)
+                .Include(i => i.StudentProfile).ThenInclude(p => p.User)
                 .Include(i => i.Child)
                 .OrderBy(i => i.DueDate)
                 .ToListAsync(cancellationToken);
@@ -43,7 +43,7 @@ namespace iucs.ace.application.Services
 
             var promisedInvoices = await _unitOfWork.Repository<Invoice>().Query()
                 .Where(i => promisedIds.Contains(i.Id))
-                .Include(i => i.ParentProfile).ThenInclude(p => p.User)
+                .Include(i => i.StudentProfile).ThenInclude(p => p.User)
                 .ToDictionaryAsync(i => i.Id, cancellationToken);
             var payments = await PaymentsAsync(promisedIds, cancellationToken);
 
@@ -73,7 +73,7 @@ namespace iucs.ace.application.Services
                     InvoiceId = i.Id,
                     InvoiceNumber = i.InvoiceNumber,
                     ParentName = Name(i),
-                    ParentPhone = i.ParentProfile?.User?.Phone,
+                    ParentPhone = i.StudentProfile?.User?.Phone,
                     ChildName = i.Child is { } c ? $"{c.FirstName} {c.LastName}".Trim() : null,
                     Currency = i.Currency,
                     Outstanding = i.Amount - i.AmountPaid,
@@ -90,7 +90,7 @@ namespace iucs.ace.application.Services
         public async Task<PaymentPromiseDto> CreateAsync(SavePaymentPromiseRequest request, CancellationToken cancellationToken = default)
         {
             var invoice = await _unitOfWork.Repository<Invoice>().Query()
-                .Include(i => i.ParentProfile).ThenInclude(p => p.User)
+                .Include(i => i.StudentProfile).ThenInclude(p => p.User)
                 .FirstOrDefaultAsync(i => i.Id == request.InvoiceId, cancellationToken)
                 ?? throw new NotFoundException(nameof(Invoice), request.InvoiceId);
             if (invoice.Status != InvoiceStatus.Overdue)
@@ -178,7 +178,7 @@ namespace iucs.ace.application.Services
         }
 
         private static string Name(Invoice invoice) =>
-            invoice.ParentProfile?.User is { } u ? $"{u.FirstName} {u.LastName}".Trim() : "-";
+            invoice.StudentProfile?.User is { } u ? $"{u.FirstName} {u.LastName}".Trim() : "-";
 
         private static PaymentPromiseDto ToDto(PaymentPromise p, Invoice invoice, List<PaymentTransaction> payments) => new()
         {

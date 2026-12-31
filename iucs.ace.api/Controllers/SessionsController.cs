@@ -337,7 +337,7 @@ namespace iucs.ace.api.Controllers
 
         /// <summary>Parent cancels their own child's upcoming class; the teacher is emailed with the reason. No admin approval.</summary>
         [HttpPost("{id:guid}/parent-cancel")]
-        [Authorize(Roles = nameof(UserRole.Parent))]
+        [Authorize(Roles = nameof(UserRole.Student))]
         public async Task<ActionResult<ClassSessionDto>> CancelByParent(
             Guid id,
             CancelSessionRequest request,
@@ -753,7 +753,7 @@ namespace iucs.ace.api.Controllers
             // SubAdmin/AdmissionTeam have no owning batch/session scope, so MyCalendarFeed's
             // role switch would otherwise fall through to an unfiltered org-wide session
             // list for them. Refusing the token here means one can never be issued.
-            if (user.Role is not (UserRole.Teacher or UserRole.Parent))
+            if (user.Role is not (UserRole.Teacher or UserRole.Student))
             {
                 return BadRequest(new ProblemDetails
                 {
@@ -803,7 +803,7 @@ namespace iucs.ace.api.Controllers
             var sessions = user.Role switch
             {
                 UserRole.Teacher => await _sessionService.ListForTeacherUserAsync(user.Id, from, to, cancellationToken),
-                UserRole.Parent => await parentPortal.GetScheduleAsync(user.Id, from, to, cancellationToken),
+                UserRole.Student => await parentPortal.GetScheduleAsync(user.Id, from, to, cancellationToken),
                 _ => [],
             };
 

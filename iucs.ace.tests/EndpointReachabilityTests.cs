@@ -37,6 +37,20 @@ namespace iucs.ace.tests
                 .Where(a => a.ControllerTypeInfo.Assembly == typeof(UsersController).Assembly).ToList();
         }
 
+        /// <summary>Sign-in finds a role's permissions by name; a renamed seed would leave everyone in it with none.</summary>
+        [Theory]
+        [InlineData(UserRole.Student)]
+        [InlineData(UserRole.Teacher)]
+        [InlineData(UserRole.AdmissionTeam)]
+        public void EveryRoleNameSignInLooksUp_IsSeeded_WithPermissions(UserRole role)
+        {
+            var name = (string?)typeof(iucs.ace.application.Services.AuthService)
+                .GetMethod("SystemRoleNameFor", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, [role]);
+            var seeds = (IEnumerable<(string Name, string DisplayName, string Description, string DefaultRoute, PermissionDto[] Permissions)>)
+                typeof(DatabaseInitializer).GetMethod("SystemRoleSeeds", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, null)!;
+            Assert.NotEmpty(Assert.Single(seeds, s => s.Name == name).Permissions);
+        }
+
         private static ClaimsPrincipal SignedIn(UserRole role, string preset)
         {
             var seeds = (IEnumerable<(string Name, string DisplayName, string Description, string DefaultRoute, PermissionDto[] Permissions)>)
@@ -141,7 +155,7 @@ namespace iucs.ace.tests
                 + "ParentStudentRecords.Download ParentStudentRecords.IdCard ParentStudentRecords.Mine "
                 + "ParentStudentRecords.Upload ProgressReports.Mine StudentHome.Stars"),
             ("P", "own family's data only",
-                "EnrollmentForms.Mine EnrollmentForms.Submit ParentFeedback.Pending ParentFeedback.Submit "
+                "ParentFeedback.Pending ParentFeedback.Submit "
                 + "ParentPortal.AcceptTerms ParentPortal.Children ParentPortal.Dashboard ParentPortal.MyRecordings "
                 + "ParentPortal.Progress ParentPortal.Referrals ParentPortal.Schedule ParentPortal.SessionRecordings "
                 + "ParentPortal.TermsStatus"),
@@ -165,6 +179,8 @@ namespace iucs.ace.tests
                 "AccountDeletion.Public PublicBlog.Get PublicBlog.Image PublicBlog.List PublicBlog.Sitemap "
                 + "PublicLeads.Create Store.BookDemo Store.CreateInquiry Store.DemoAvailability Store.Departments "
                 + "Store.Plans"),
+            ("public", "a prospective family with no account yet; admission reviews every submission",
+                "EnrollmentForms.Submit"),
             ("public", "needs the secret in the academy's private form link; nothing personal returned",
                 "TeacherDetails.CheckForm TeacherDetails.Submit"),
             ("public", "only settings marked public",
@@ -185,7 +201,7 @@ namespace iucs.ace.tests
         [Fact]
         public async Task Every_action_a_parent_teacher_or_stranger_can_reach_has_been_reviewed()
         {
-            var parent = SignedIn(UserRole.Parent, "parent");
+            var parent = SignedIn(UserRole.Student, "parent");
             var teacher = SignedIn(UserRole.Teacher, "teacher");
             var actual = new List<string>();
             foreach (var action in Actions())

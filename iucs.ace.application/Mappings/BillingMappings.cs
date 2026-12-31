@@ -35,13 +35,13 @@ namespace iucs.ace.application.Mappings
             {
                 Id = invoice.Id,
                 InvoiceNumber = invoice.InvoiceNumber,
-                ParentProfileId = invoice.ParentProfileId,
+                StudentProfileId = invoice.StudentProfileId,
                 ChildId = invoice.ChildId,
                 ChildName = ResolveStudentName(invoice),
                 CourseId = invoice.CourseId,
                 CourseName = invoice.Course?.Name ?? invoice.Subscription?.PackagePlan?.Course?.Name,
-                ParentName = invoice.ParentProfile?.User is null ? null : $"{invoice.ParentProfile.User.FirstName} {invoice.ParentProfile.User.LastName}".Trim(),
-                ParentEmail = invoice.ParentProfile?.User?.Email,
+                ParentName = invoice.StudentProfile?.User is null ? null : $"{invoice.StudentProfile.User.FirstName} {invoice.StudentProfile.User.LastName}".Trim(),
+                ParentEmail = invoice.StudentProfile?.User?.Email,
                 DepartmentId = invoice.DepartmentId,
                 DepartmentName = invoice.Department?.Name ?? string.Empty,
                 Amount = invoice.Amount,
@@ -79,10 +79,9 @@ namespace iucs.ace.application.Mappings
                 return Full(subscriptionChild);
             }
 
-            var siblings = invoice.ParentProfile?.Children;
-            if (siblings is { Count: > 0 })
+            if (invoice.StudentProfile?.Child is { } profileChild)
             {
-                return string.Join(", ", siblings.OrderBy(c => c.FirstName).Select(Full));
+                return Full(profileChild);
             }
 
             return null;
