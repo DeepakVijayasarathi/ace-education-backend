@@ -22,6 +22,12 @@ namespace iucs.ace.application.Common.Interfaces
     }
 
     /// <summary>
+    /// How many different people Meta lets the business start a chat with in any 24 hours. Tier and Quality are Meta's
+    /// own words; PerDay is null when there is no limit or Meta did not say.
+    /// </summary>
+    public record WhatsAppSendingLimit(string? Tier, int? PerDay, string? Quality);
+
+    /// <summary>
     /// Message templates, which Meta approves first. Outside the 24 hours after a parent's own message, WhatsApp only
     /// delivers these, so every campaign and reminder uses them.
     /// </summary>
@@ -34,6 +40,9 @@ namespace iucs.ace.application.Common.Interfaces
 
         /// <summary>Removes a template from the account; it can no longer be used to send messages.</summary>
         Task DeleteTemplateAsync(string name, CancellationToken cancellationToken = default);
+
+        /// <summary>Meta's current sending limit. Never throws for Meta's sake: an unknown limit comes back empty.</summary>
+        Task<WhatsAppSendingLimit> GetSendingLimitAsync(CancellationToken cancellationToken = default);
 
         /// <summary>
         /// Returns the message id that delivery receipts refer to. <paramref name="buttonIds"/> come back

@@ -51,7 +51,13 @@ namespace iucs.ace.application.Services
         /// </summary>
         Task<int> GetSendBatchSizeAsync(TimeSpan cycle, CancellationToken cancellationToken = default);
 
-        /// <summary>Sends queued messages, at most <paramref name="max"/>. Returns how many were attempted.</summary>
+        /// <summary>Meta's daily limit and how many different people were messaged in the last 24 hours.</summary>
+        Task<WhatsAppLimitDto> GetLimitAsync(CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Sends queued messages, at most <paramref name="max"/>. Returns how many were attempted. Stays inside Meta's
+        /// daily limit, and holds a template for an hour when too many of its messages fail.
+        /// </summary>
         Task<int> SendQueuedAsync(DateTime nowUtc, int max, CancellationToken cancellationToken = default);
 
         /// <summary>
@@ -83,6 +89,12 @@ namespace iucs.ace.application.Services
 
         /// <summary>How far apart split batches are scheduled.</summary>
         private const int MinutesBetweenSplitBatches = 30;
+
+        /// <summary>Fewer results than this say nothing about a template, so until then it is sent this many at a time.</summary>
+        private const int FailureSample = 50;
+
+        /// <summary>A template is held when more than this share of its last hour failed. Old lists always have some dead numbers.</summary>
+        private const int MaxFailedPercent = 30;
 
         private readonly IUnitOfWork _unitOfWork;
         private readonly IWhatsAppTemplateClient _client;
@@ -598,7 +610,8 @@ namespace iucs.ace.application.Services
                     .SetProperty(m => m.Error, "The server stopped while sending. It may have been delivered."),
                 cancellationToken);
 
-            var queue = await Messages.Query()
+            max = await AllowedNowAsync(nowUtc, max, cancellationToken);
+            var queue = max == 0 ? [] : await Messages.Query()
                 .Where(m => m.Status == WhatsAppMessageStatus.Pending
                     && (m.Campaign.Status == WhatsAppCampaignStatus.Sending || m.Campaign.Status == WhatsAppCampaignStatus.Active)
                     && (m.Campaign.RetryAfterUtc == null || m.Campaign.RetryAfterUtc <= nowUtc))
@@ -638,6 +651,73 @@ namespace iucs.ace.application.Services
                 s => s.SetProperty(c => c.Status, WhatsAppCampaignStatus.Completed),
                 cancellationToken);
             return attempted;
+        }
+
+        public async Task<WhatsAppLimitDto> GetLimitAsync(CancellationToken cancellationToken = default)
+        {
+            var limit = await _client.GetSendingLimitAsync(cancellationToken);
+            return new WhatsAppLimitDto
+            {
+                Tier = limit.Tier, PerDay = limit.PerDay, Quality = limit.Quality,
+                UsedLast24Hours = await UsedTodayAsync(DateTime.UtcNow, cancellationToken),
+            };
+        }
+
+        /// <summary>Different people messaged in the last 24 hours. Meta counts deliveries, so failed messages are left out.</summary>
+        private Task<int> UsedTodayAsync(DateTime nowUtc, CancellationToken cancellationToken)
+        {
+            var since = nowUtc.AddHours(-24);
+            return Messages.Query().Where(m => m.SentAtUtc >= since && m.Status != WhatsAppMessageStatus.Failed)
+                .Select(m => m.Phone).Distinct().CountAsync(cancellationToken);
+        }
+
+        /// <summary>
+        /// How many of <paramref name="max"/> may go out now. Campaigns that must wait get a note and a retry time,
+        /// which keeps them out of the queue until then.
+        /// </summary>
+        private async Task<int> AllowedNowAsync(DateTime nowUtc, int max, CancellationToken cancellationToken)
+        {
+            var due = await Campaigns.Query()
+                .Where(c => (c.Status == WhatsAppCampaignStatus.Sending || c.Status == WhatsAppCampaignStatus.Active)
+                    && (c.RetryAfterUtc == null || c.RetryAfterUtc <= nowUtc)
+                    && c.Messages.Any(m => m.Status == WhatsAppMessageStatus.Pending))
+                .Select(c => new { c.Id, c.TemplateName }).ToListAsync(cancellationToken);
+            if (due.Count == 0) return 0;
+
+            var hourAgo = nowUtc.AddHours(-1);
+            var running = new List<Guid>();
+            foreach (var template in due.GroupBy(c => c.TemplateName))
+            {
+                // By template, so a refused promotion does not stop fee and class reminders.
+                var recent = Messages.Query().Where(m => m.Campaign.TemplateName == template.Key && (m.SentAtUtc ?? m.UpdatedAtUtc) >= hourAgo);
+                var failed = await recent.CountAsync(m => m.Status == WhatsAppMessageStatus.Failed, cancellationToken);
+                var total = failed + await recent.CountAsync(m => m.Status == WhatsAppMessageStatus.Sent
+                    || m.Status == WhatsAppMessageStatus.Delivered || m.Status == WhatsAppMessageStatus.Read, cancellationToken);
+
+                if (total >= FailureSample && failed * 100 > total * MaxFailedPercent)
+                {
+                    var reason = await recent.Where(m => m.Status == WhatsAppMessageStatus.Failed && m.Error != null)
+                        .GroupBy(m => m.Error).OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefaultAsync(cancellationToken);
+                    foreach (var campaign in template)
+                        await NoteAsync(campaign.Id, $"On hold: {failed} of the last {total} messages failed. Most common reason: {reason ?? "not given"} A few will be tried again in an hour.",
+                            nowUtc.AddHours(1), cancellationToken);
+                    continue;
+                }
+
+                running.AddRange(template.Select(c => c.Id));
+                // The first ones go out as a small test, so a problem shows before hundreds of people are used up.
+                if (total < FailureSample) max = Math.Min(max, FailureSample);
+            }
+
+            if (running.Count == 0) return 0;
+            if ((await _client.GetSendingLimitAsync(cancellationToken)).PerDay is not { } perDay) return max;
+
+            var left = perDay - await UsedTodayAsync(nowUtc, cancellationToken);
+            if (left > 0) return Math.Min(max, left);
+            foreach (var id in running)
+                await NoteAsync(id, $"WhatsApp's daily limit of {perDay} people is reached. The rest go out by themselves as it frees up.",
+                    nowUtc.AddMinutes(15), cancellationToken);
+            return 0;
         }
 
         /// <summary>False when the whole account cannot send right now, so the rest should wait.</summary>

@@ -50,6 +50,11 @@ namespace iucs.ace.tests
                 return Task.CompletedTask;
             }
 
+            public int? PerDay;
+
+            public Task<WhatsAppSendingLimit> GetSendingLimitAsync(CancellationToken cancellationToken = default) =>
+                Task.FromResult(new WhatsAppSendingLimit(null, PerDay, null));
+
             public readonly List<string> Deleted = [];
 
             public Task DeleteTemplateAsync(string name, CancellationToken cancellationToken = default)
@@ -637,6 +642,76 @@ namespace iucs.ace.tests
             var sender = await SenderAsync(new FakeHttp(status, $$$"""{"error":{"message":"Reason","code":{{{code}}}}}"""));
             var error = await Assert.ThrowsAsync<WhatsAppSendException>(() => sender.SendTemplateAsync("919876543210", "fee", "en", new Dictionary<string, string>(), []));
             Assert.Equal(("Reason", accountWide), (error.Message, error.AccountWide));
+        }
+
+        [Theory]
+        [InlineData("TIER_250", 250)]
+        [InlineData("TIER_2K", 2000)]
+        [InlineData("TIER_100K", 100000)]
+        [InlineData("TIER_UNLIMITED", null)]
+        public async Task Metas_daily_limit_is_read(string tier, int? perDay)
+        {
+            var http = new FakeHttp(HttpStatusCode.OK, $$"""{"whatsapp_business_manager_messaging_limit":"{{tier}}","quality_rating":"GREEN","id":"111"}""");
+            Assert.Equal(new WhatsAppSendingLimit(tier, perDay, "GREEN"), await (await SenderAsync(http)).GetSendingLimitAsync());
+            Assert.Equal("https://graph.facebook.com/v27.0/111?fields=whatsapp_business_manager_messaging_limit,quality_rating", http.Url);
+        }
+
+        [Fact]
+        public async Task An_unreadable_daily_limit_is_unknown_rather_than_an_error()
+        {
+            var sender = await SenderAsync(new FakeHttp(HttpStatusCode.BadRequest, """{"error":{"message":"No","code":100}}"""));
+            Assert.Null((await sender.GetSendingLimitAsync()).PerDay);
+        }
+
+        private async Task ParentsAsync(int count)
+        {
+            for (var i = 0; i < count; i++) await ParentAsync($"98765{i:00000}");
+        }
+
+        [Fact]
+        public async Task Sending_stops_at_the_daily_limit_and_carries_on_the_next_day()
+        {
+            await ParentsAsync(5);
+            _client.PerDay = 3;
+            var id = await _service.CreateAsync(Request());
+
+            await RunAsync();
+            await RunAsync();
+            Assert.Equal(3, _client.Sent.Count);
+            var waiting = await CampaignAsync(id);
+            Assert.Equal(WhatsAppCampaignStatus.Sending, waiting.Status);
+            Assert.Contains("daily limit of 3", waiting.LastError);
+            Assert.Equal(3, (await _service.GetLimitAsync()).UsedLast24Hours);
+
+            await RunAsync(DateTime.UtcNow.AddHours(25));
+            await RunAsync(DateTime.UtcNow.AddHours(25));
+            Assert.Equal(5, _client.Sent.Select(s => s.To).Distinct().Count());
+            Assert.Equal(WhatsAppCampaignStatus.Completed, (await CampaignAsync(id)).Status);
+        }
+
+        [Fact]
+        public async Task A_template_that_mostly_fails_is_held_and_tried_again_after_an_hour()
+        {
+            await ParentsAsync(60);
+            var attempts = 0;
+            _client.Fail = _ => ++attempts % 2 == 0 ? new WhatsAppSendException("Payment issue.", false) : null;
+            var id = await _service.CreateAsync(Request());
+            await _service.QueueDueAsync(DateTime.UtcNow.AddSeconds(1));
+
+            // Asked for 500, but the first go is a small test.
+            await _service.SendQueuedAsync(DateTime.UtcNow.AddSeconds(1), 500);
+            Assert.Equal(50, attempts);
+            await _service.SendQueuedAsync(DateTime.UtcNow.AddSeconds(2), 500);
+            Assert.Equal(50, attempts);
+            _db.Context.ChangeTracker.Clear();
+            var held = await CampaignAsync(id);
+            Assert.StartsWith("On hold: 25 of the last 50 messages failed. Most common reason: Payment issue.", held.LastError);
+
+            _client.Fail = _ => null;
+            await _service.SendQueuedAsync(DateTime.UtcNow.AddMinutes(62), 500);
+            _db.Context.ChangeTracker.Clear();
+            Assert.Equal(35, _client.Sent.Count);
+            Assert.Equal(WhatsAppCampaignStatus.Completed, (await CampaignAsync(id)).Status);
         }
 
         [Fact]

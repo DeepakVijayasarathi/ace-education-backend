@@ -186,6 +186,41 @@ namespace iucs.ace.api.Services
             }
         }
 
+        public async Task<WhatsAppSendingLimit> GetSendingLimitAsync(CancellationToken cancellationToken = default)
+        {
+            try
+            {
+                var account = await AccountAsync(cancellationToken);
+                using var response = await CallAsync(account, HttpMethod.Get,
+                    $"{account.PhoneNumberId}?fields=whatsapp_business_manager_messaging_limit,quality_rating", null, cancellationToken);
+                var body = await response.Content.ReadAsStringAsync(cancellationToken);
+                if (!response.IsSuccessStatusCode)
+                {
+                    _logger.LogWarning("WhatsApp sending limit could not be read: {Error}", Failure((int)response.StatusCode, body).Message);
+                    return new WhatsAppSendingLimit(null, null, null);
+                }
+
+                using var document = JsonDocument.Parse(body);
+                string? Text(string name) =>
+                    document.RootElement.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+                var tier = Text("whatsapp_business_manager_messaging_limit");
+                return new WhatsAppSendingLimit(tier, PerDay(tier), Text("quality_rating"));
+            }
+            catch (Exception ex) when (ex is HttpRequestException or JsonException or DomainValidationException
+                || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
+            {
+                _logger.LogWarning(ex, "WhatsApp sending limit could not be read");
+                return new WhatsAppSendingLimit(null, null, null);
+            }
+        }
+
+        /// <summary>TIER_250 is 250 and TIER_2K is 2,000; anything without a number (TIER_UNLIMITED) is null.</summary>
+        private static int? PerDay(string? tier)
+        {
+            var match = TierPattern().Match(tier ?? "");
+            return match.Success && int.TryParse(match.Groups[1].Value, out var n) ? (match.Groups[2].Success ? n * 1000 : n) : null;
+        }
+
         private async Task<Account> TemplateAccountAsync(CancellationToken cancellationToken)
         {
             var account = await AccountAsync(cancellationToken);
@@ -341,6 +376,9 @@ namespace iucs.ace.api.Services
                 Text(template, "name"), Text(template, "language"), category, Text(template, "status"),
                 reason is "" or "NONE" ? null : reason, body, variables, quickReplies, problem);
         }
+
+        [GeneratedRegex(@"^TIER_(\d{1,6})(K)?$")]
+        private static partial Regex TierPattern();
 
         [GeneratedRegex(@"^v\d{1,3}\.\d$")]
         private static partial Regex VersionPattern();
