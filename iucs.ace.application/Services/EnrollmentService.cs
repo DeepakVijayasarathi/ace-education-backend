@@ -722,9 +722,7 @@ namespace iucs.ace.application.Services
             {
                 Id = form.Id,
                 StudentProfileId = form.StudentProfileId,
-                ParentName = studentUser is not null
-                    ? $"{studentUser.FirstName} {studentUser.LastName}".Trim()
-                    : form.GuardianName ?? "",
+                ParentName = form.StudentProfile?.GuardianName ?? form.GuardianName ?? "",
                 ParentEmail = studentUser is not null ? form.StudentProfile!.GuardianEmail : form.GuardianEmail,
                 ParentPhone = studentUser?.Phone ?? form.GuardianPhone,
                 ChildId = form.ChildId,

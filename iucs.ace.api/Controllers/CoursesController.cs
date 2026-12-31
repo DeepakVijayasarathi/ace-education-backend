@@ -36,9 +36,9 @@ namespace iucs.ace.api.Controllers
             return CreatedAtAction(nameof(ListCategories), null, category);
         }
 
-        /// <summary>Active courses as id/name pairs; any signed-in role can use this to pick one (e.g. a teacher recommending a course after a demo).</summary>
+        /// <summary>Active courses as id/name pairs; used by every course picker, including the public enrollment form, so no sign-in is needed.</summary>
         [HttpGet("options")]
-        [Authorize]
+        [AllowAnonymous]
         public async Task<ActionResult<IReadOnlyList<CourseOptionDto>>> ListOptions(CancellationToken cancellationToken)
         {
             return Ok(await _courseService.ListOptionsAsync(cancellationToken));

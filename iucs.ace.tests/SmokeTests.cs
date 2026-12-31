@@ -4558,6 +4558,7 @@ namespace iucs.ace.tests
             });
 
             Assert.True(approved.CredentialsSent, approved.CredentialsError);
+            Assert.Equal("Ravi R", approved.ParentName);
             var (to, body) = channel == CredentialChannel.WhatsApp
                 ? _whatsAppSender.Sent.Select(m => (m.To, m.Message)).Single()
                 : _emailSender.Sent.Select(m => (m.To, m.Body)).Single();

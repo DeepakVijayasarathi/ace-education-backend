@@ -111,7 +111,7 @@ namespace iucs.ace.tests
             ("PT", "own chat history only",
                 "Chatbot.Ask Chatbot.History Chatbot.SubmitFeedback"),
             ("PT", "shared reference data, nothing personal",
-                "Chatbot.ActiveFaqs Courses.ListOptions Holidays.List Menus.List PermissionModules.List "
+                "Chatbot.ActiveFaqs Holidays.List Menus.List PermissionModules.List "
                 + "Sessions.GetClassroomSettings"),
             ("T", "shared reference data, nothing personal",
                 "Curriculum.Course Curriculum.Courses Assessments.Grades"),
@@ -179,6 +179,8 @@ namespace iucs.ace.tests
                 "AccountDeletion.Public PublicBlog.Get PublicBlog.Image PublicBlog.List PublicBlog.Sitemap "
                 + "PublicLeads.Create Store.BookDemo Store.CreateInquiry Store.DemoAvailability Store.Departments "
                 + "Store.Plans"),
+            ("public", "course picker on the public enrollment form: active course names, type and class count only",
+                "Courses.ListOptions"),
             ("public", "a prospective family with no account yet; admission reviews every submission",
                 "EnrollmentForms.Submit"),
             ("public", "needs the secret in the academy's private form link; nothing personal returned",
