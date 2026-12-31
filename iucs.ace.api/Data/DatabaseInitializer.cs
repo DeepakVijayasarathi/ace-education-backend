@@ -3384,7 +3384,7 @@ namespace iucs.ace.api.Data
 
         /// <summary>
         /// SeedEmailTemplatesAsync is insert-only, so a live DB seeded before every template's
-        /// header/footer (and two subjects/bodies) switched from a hardcoded "The ACE Education"
+        /// header/footer (and two subjects/bodies) switched from a hardcoded "The Reader Nest"
         /// to {{OrgName}} — resolved live from Settings -> Branding by EmailTemplateService,
         /// see docs/WHITE_LABEL_BRANDING.md's "Product naming" row — still has the old fixed
         /// text baked in. Reconciles every template still missing the token, skipping any an
@@ -3413,13 +3413,13 @@ namespace iucs.ace.api.Data
         /// </summary>
         public static async Task ReconcileAceBrandingAsync(AceDbContext context)
         {
-            const string OldName = "The ACE Education";
+            const string OldName = "The Reader Nest";
             var oldValues = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
                 [OldName] = BrandSettings.DefaultName,
-                ["app.theace.com"] = "",
+                ["app.thereadernest.com"] = "",
                 ["app.meettomanage.cloud"] = "",
-                ["support@theace.com"] = "info@aceeducations.com",
+                ["support@thereadernest.com"] = "info@aceeducations.com",
                 ["support@meettomanage.cloud"] = "info@aceeducations.com",
                 ["+91 98200 00000"] = "+91 9823489777",
                 ["#1E3A5F"] = "#14306F",

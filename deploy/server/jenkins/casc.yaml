@@ -15,7 +15,7 @@ jobs:
         pipelineJob('ace-' + part) {
           logRotator { numToKeep(20) }
           definition { cpsScm { scriptPath('Jenkinsfile'); scm { git {
-            remote { url('file:///srv/git/ace-' + part + '.git') }
+            remote { url('https://github.com/DeepakVijayasarathi/ace-education-' + part + '.git') }
             branch('*/main')
           } } } }
         }

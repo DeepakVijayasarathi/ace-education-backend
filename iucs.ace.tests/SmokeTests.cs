@@ -8728,16 +8728,16 @@ namespace iucs.ace.tests
         {
             const string rendered =
                 "<div style=\"font-family:Arial,Helvetica,sans-serif;\"><div style=\"background:#4F46E5;\">" +
-                "<span style=\"color:#ffffff;\">The ACE Education</span></div><div><p>Your child's class starts at " +
+                "<span style=\"color:#ffffff;\">The Reader Nest</span></div><div><p>Your child's class starts at " +
                 "<strong>Wed, 05 Aug 2026 3:30 PM (Asia/Kolkata)</strong>.</p><p><a href=\"https://meet.example.com/x\">" +
-                "Join Now</a></p></div><p>The ACE Education &middot; Read &middot; Write &middot; Speak</p></div>";
+                "Join Now</a></p></div><p>The Reader Nest &middot; Read &middot; Write &middot; Speak</p></div>";
 
             var plain = iucs.ace.application.Common.HtmlText.PlainTextFromHtml(rendered);
 
             Assert.DoesNotContain('<', plain);
             Assert.DoesNotContain('>', plain);
             Assert.Contains("Your child's class starts at Wed, 05 Aug 2026 3:30 PM (Asia/Kolkata) . Join Now", plain);
-            Assert.DoesNotContain("The ACE Education", plain); // header/footer chrome stripped, not just tags
+            Assert.DoesNotContain("The Reader Nest", plain); // header/footer chrome stripped, not just tags
         }
 
         /// <summary>

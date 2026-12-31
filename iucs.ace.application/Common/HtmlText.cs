@@ -11,8 +11,8 @@ namespace iucs.ace.application.Common
     public static class HtmlText
     {
         // The later entries of each are previous brands, still present in notifications stored before the rename.
-        private static readonly string[] Headers = ["ACE Education (I)", "ACE Education", "The ACE Education"];
-        private static readonly string[] Footers = ["ACE Education (I) · Read · Write · Speak", "ACE Education · Read · Write · Speak", "The ACE Education · Read · Write · Speak"];
+        private static readonly string[] Headers = ["ACE Education (I)", "ACE Education", "The Reader Nest"];
+        private static readonly string[] Footers = ["ACE Education (I) · Read · Write · Speak", "ACE Education · Read · Write · Speak", "The Reader Nest · Read · Write · Speak"];
 
         public static string PlainTextFromHtml(string html)
         {

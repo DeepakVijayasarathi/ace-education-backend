@@ -40,8 +40,9 @@ namespace iucs.ace.application.Helper
 
             // HKDF gives a full-strength 256-bit key from whatever-length secret, and the label
             // keeps this key distinct from anything else derived from the same secret (JWT signing).
+            // The old brand name stays: changing this label makes every saved PIN and integration secret unreadable.
             _key = HKDF.DeriveKey(HashAlgorithmName.SHA256, Encoding.UTF8.GetBytes(secret), 32,
-                salt: null, info: Encoding.UTF8.GetBytes("ace-education/pin-vault/v1"));
+                salt: null, info: Encoding.UTF8.GetBytes("reader-nest/pin-vault/v1"));
         }
 
         public string Protect(string pin)
