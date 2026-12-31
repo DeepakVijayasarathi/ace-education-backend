@@ -186,16 +186,23 @@ namespace iucs.ace.application.Services
 
             // Only people who tapped Yes on this campaign: anyone else's saved details came from somewhere else.
             // Found by number, because the bot saves the answers on whichever of the number's leads it is talking to.
-            var phones = rows.Where(r => r.Interested && r.Phone.Length > 0).Select(r => "+" + r.Phone).Distinct().ToList();
-            var leads = phones.Count == 0
-                ? new Dictionary<string, Lead>()
-                : (await _unitOfWork.Repository<Lead>().Query().Where(l => l.Phone != null && phones.Contains(l.Phone)).ToListAsync(cancellationToken))
-                    .GroupBy(l => l.Phone!).ToDictionary(g => g.Key, g => g.MaxBy(l => l.UpdatedAtUtc ?? l.CreatedAtUtc)!);
+            // Staff type numbers with spaces and dashes, so only the last ten digits are compared.
+            var tails = rows.Where(r => r.Interested && r.Phone.Length > 0).Select(r => Tail(r.Phone)).ToHashSet();
+            var leads = new Dictionary<string, Lead>();
+            if (tails.Count > 0)
+            {
+                static string TailOf(string phone) => Tail(new string(phone.Where(char.IsDigit).ToArray()));
+                var numbers = await _unitOfWork.Repository<Lead>().Query().Where(l => l.Phone != null)
+                    .Select(l => new { l.Id, l.Phone }).ToListAsync(cancellationToken);
+                var ids = numbers.Where(l => tails.Contains(TailOf(l.Phone!))).Select(l => l.Id).ToList();
+                leads = (await _unitOfWork.Repository<Lead>().Query().Where(l => ids.Contains(l.Id)).ToListAsync(cancellationToken))
+                    .GroupBy(l => TailOf(l.Phone!)).ToDictionary(g => g.Key, g => g.MaxBy(l => l.UpdatedAtUtc ?? l.CreatedAtUtc)!);
+            }
 
             return rows.Select(m => new WhatsAppCampaignMessageDto
             {
                 Id = m.Id, Name = m.Name, Phone = m.Phone, Status = m.Status, Error = m.Error, SentAtUtc = m.SentAtUtc, Interested = m.Interested,
-                ResponseAnswers = m.Interested && leads.TryGetValue("+" + m.Phone, out var lead) ? BuildResponseAnswers(lead) : null,
+                ResponseAnswers = m.Interested && leads.TryGetValue(Tail(m.Phone), out var lead) ? BuildResponseAnswers(lead) : null,
             }).ToList();
         }
 
@@ -215,7 +222,12 @@ namespace iucs.ace.application.Services
             Add("Child", lead.ChildName);
             Add("Age", lead.ChildAge);
             Add("Interest", lead.Interest);
-            if (lead.WantsCall) answers["Callback"] = "Requested";
+            if (lead.WantsCall)
+            {
+                // The bot keeps the time they chose only in the notes, newest last.
+                var time = Regex.Matches(lead.Notes ?? "", @"CALLBACK REQUESTED: ([^\r\n]+)").LastOrDefault()?.Groups[1].Value.Trim();
+                answers["Callback"] = string.IsNullOrEmpty(time) ? "Requested" : time;
+            }
 
             return answers.Count > 0 ? answers : null;
         }

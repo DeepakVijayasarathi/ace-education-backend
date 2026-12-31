@@ -539,7 +539,11 @@ namespace iucs.ace.tests
             (request.Audience, request.TemplateName, request.Variables) = (WhatsAppAudience.Leads, "interest", new() { ["1"] = "x" });
             var id = await _service.CreateAsync(request);
             await RunAsync();
-            _db.Context.Add(new Lead { Name = "Deepan", Phone = "+919800000001", ChildAge = "8" });
+            _db.Context.Add(new Lead
+            {
+                Name = "Deepan", Phone = "+91 98000-00001", ChildAge = "8", WantsCall = true,
+                Notes = "[31 Dec 09:02] WhatsApp: CALLBACK REQUESTED: Morning\n[31 Dec 09:05] WhatsApp: CALLBACK REQUESTED: Afternoon\nSpoke to them",
+            });
             await _db.Context.SaveChangesAsync();
             Assert.All(await _service.GetMessagesAsync(id), m => Assert.Null(m.ResponseAnswers));
 
@@ -548,6 +552,7 @@ namespace iucs.ace.tests
 
             var messages = await _service.GetMessagesAsync(id);
             Assert.Equal(("Deepan", "8"), (messages.Single(m => m.Phone == "919800000001").ResponseAnswers!["Parent"], messages.Single(m => m.Phone == "919800000001").ResponseAnswers!["Age"]));
+            Assert.Equal("Afternoon", messages.Single(m => m.Phone == "919800000001").ResponseAnswers!["Callback"]);
             Assert.Null(messages.Single(m => m.Phone == "919800000002").ResponseAnswers);
         }
 
