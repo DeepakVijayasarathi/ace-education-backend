@@ -28,6 +28,12 @@ namespace iucs.ace.api.Controllers
         public async Task<ActionResult<WhatsAppCampaignOverviewDto>> List(CancellationToken cancellationToken) =>
             Ok(await _campaigns.GetOverviewAsync(cancellationToken));
 
+        /// <summary>Meta's daily sending limit and how much of it is used.</summary>
+        [HttpGet("limit")]
+        [HasPermission(PermissionModule.Communication, PermissionAction.View)]
+        public async Task<ActionResult<WhatsAppLimitDto>> Limit(CancellationToken cancellationToken) =>
+            Ok(await _campaigns.GetLimitAsync(cancellationToken));
+
         [HttpGet("templates")]
         [HasPermission(PermissionModule.Communication, PermissionAction.View)]
         public async Task<ActionResult<IReadOnlyList<WhatsAppTemplate>>> Templates(CancellationToken cancellationToken) =>

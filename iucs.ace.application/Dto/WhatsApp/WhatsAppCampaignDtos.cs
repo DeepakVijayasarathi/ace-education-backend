@@ -33,6 +33,15 @@ namespace iucs.ace.application.Dto.WhatsApp
         public int Interested { get; set; }
     }
 
+    /// <summary>Meta's daily sending limit. PerDay is null when unlimited or unknown; Tier tells which.</summary>
+    public class WhatsAppLimitDto
+    {
+        public string? Tier { get; set; }
+        public int? PerDay { get; set; }
+        public string? Quality { get; set; }
+        public int UsedLast24Hours { get; set; }
+    }
+
     public class WhatsAppCampaignOverviewDto
     {
         /// <summary>The integration is on and has everything needed to send templates.</summary>
