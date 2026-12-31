@@ -7792,6 +7792,14 @@ namespace iucs.ace.domain.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("scheduled_at_utc");
 
+                    b.Property<int?>("ShardCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("shard_count");
+
+                    b.Property<int?>("ShardIndex")
+                        .HasColumnType("integer")
+                        .HasColumnName("shard_index");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(64)

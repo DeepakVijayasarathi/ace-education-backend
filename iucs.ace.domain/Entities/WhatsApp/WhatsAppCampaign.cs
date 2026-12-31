@@ -62,6 +62,16 @@ namespace iucs.ace.domain.Entities.WhatsApp
         public string? LastError { get; set; }
 
         public ICollection<WhatsAppCampaignMessage> Messages { get; set; } = new List<WhatsAppCampaignMessage>();
+
+        /// <summary>
+        /// Set when the audience was too big for one campaign and got split automatically: this
+        /// campaign only sends to the share of the audience whose number's stable hash falls in this slot
+        /// of <see cref="ShardCount"/>, so every split campaign re-queries the same filter at its
+        /// own scheduled time without anyone getting the message twice.
+        /// </summary>
+        public int? ShardIndex { get; set; }
+
+        public int? ShardCount { get; set; }
     }
 
     /// <summary>One person's message. The unique key is what stops anyone getting the same one twice.</summary>

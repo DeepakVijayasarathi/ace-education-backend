@@ -494,6 +494,59 @@ namespace iucs.ace.tests
         }
 
         [Fact]
+        public async Task A_send_over_the_limit_is_split_and_reaches_every_number_once()
+        {
+            _db.Context.Add(new Integration
+            {
+                Key = "whatsapp", Name = "WhatsApp", Category = IntegrationCategory.Messaging, IsEnabled = true,
+                ConfigJson = """{"maxBatchRecipients":"25"}""",
+            });
+            for (var i = 0; i < 60; i++) _db.Context.Add(new Lead { Name = "P" + i, Phone = $"+9198000000{i:00}" });
+            // The same people again: two leads can share one number.
+            for (var i = 0; i < 20; i++) _db.Context.Add(new Lead { Name = "Again" + i, Phone = $"+9198000000{i:00}" });
+            await _db.Context.SaveChangesAsync();
+            var request = Request();
+            request.Audience = WhatsAppAudience.Leads;
+            var start = DateTime.UtcNow;
+
+            await _service.CreateAsync(request);
+
+            var campaigns = (await _service.GetOverviewAsync()).Campaigns.OrderBy(c => c.ScheduledAtUtc).ToList();
+            Assert.Equal(new[] { "Test (batch 1 of 3)", "Test (batch 2 of 3)", "Test (batch 3 of 3)" }, campaigns.Select(c => c.Name).ToArray());
+            Assert.Equal(new[] { 30d, 60d }, campaigns.Skip(1).Select(c => (c.ScheduledAtUtc - campaigns[0].ScheduledAtUtc)!.Value.TotalMinutes).ToArray());
+
+            await RunAsync(start.AddMinutes(1));
+            Assert.InRange(_client.Sent.Count, 1, 59);
+            await RunAsync(start.AddMinutes(31));
+            await RunAsync(start.AddMinutes(61));
+            await RunAsync(start.AddMinutes(91));
+            Assert.Equal(60, _client.Sent.Count);
+            Assert.Equal(60, _client.Sent.Select(m => m.To).Distinct().Count());
+        }
+
+        [Fact]
+        public async Task Answers_show_only_for_people_who_tapped_Yes_and_come_from_the_lead_they_updated()
+        {
+            var old = new Lead { Name = "Yes", Phone = "+919800000001", ChildAge = "4" };
+            _db.Context.AddRange(old, new Lead { Name = "Asha", Phone = "+919800000002", ChildAge = "7" });
+            await _db.Context.SaveChangesAsync();
+            var request = Request();
+            (request.Audience, request.TemplateName, request.Variables) = (WhatsAppAudience.Leads, "interest", new() { ["1"] = "x" });
+            var id = await _service.CreateAsync(request);
+            await RunAsync();
+            _db.Context.Add(new Lead { Name = "Deepan", Phone = "+919800000001", ChildAge = "8" });
+            await _db.Context.SaveChangesAsync();
+            Assert.All(await _service.GetMessagesAsync(id), m => Assert.Null(m.ResponseAnswers));
+
+            var tapped = await _db.Context.WhatsAppCampaignMessages.AsNoTracking().SingleAsync(m => m.Phone == "919800000001");
+            await _service.NoteInterestAsync(new WhatsAppInbound("in.1", "919800000001", null, "Yes", "interest:yes", tapped.ProviderMessageId));
+
+            var messages = await _service.GetMessagesAsync(id);
+            Assert.Equal(("Deepan", "8"), (messages.Single(m => m.Phone == "919800000001").ResponseAnswers!["Parent"], messages.Single(m => m.Phone == "919800000001").ResponseAnswers!["Age"]));
+            Assert.Null(messages.Single(m => m.Phone == "919800000002").ResponseAnswers);
+        }
+
+        [Fact]
         public async Task Only_a_template_that_follows_Metas_rules_is_submitted()
         {
             CreateWhatsAppTemplateRequest Good() => new()

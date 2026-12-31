@@ -78,6 +78,12 @@ namespace iucs.ace.application.Services
         private const int DefaultMaxBatchRecipients = 1000;
         private const int DefaultSendRatePerMinute = 300;
 
+        /// <summary>An audience bigger than this many campaigns' worth is refused outright instead of split.</summary>
+        private const int MaxSplitBatches = 20;
+
+        /// <summary>How far apart split batches are scheduled.</summary>
+        private const int MinutesBetweenSplitBatches = 30;
+
         private readonly IUnitOfWork _unitOfWork;
         private readonly IWhatsAppTemplateClient _client;
         private readonly IConfiguration _configuration;
@@ -163,21 +169,21 @@ namespace iucs.ace.application.Services
 
             var rows = await Messages.Query().Where(m => m.CampaignId == campaignId)
                 .OrderByDescending(m => m.CreatedAtUtc).ThenBy(m => m.Name).Take(1000)
-                .Select(m => new { m.Id, m.Name, m.Phone, m.Status, m.Error, m.SentAtUtc, m.SourceId, Interested = m.InterestedAtUtc != null })
+                .Select(m => new { m.Id, m.Name, m.Phone, m.Status, m.Error, m.SentAtUtc, Interested = m.InterestedAtUtc != null })
                 .ToListAsync(cancellationToken);
 
-            // SourceId is the lead only when the audience was Leads; for other triggers it's an invoice or a
-            // class, so this simply won't match anything and the response answers stay null, which is correct.
-            var leadIds = rows.Where(r => r.SourceId is not null).Select(r => r.SourceId!.Value).Distinct().ToList();
-            var leads = leadIds.Count == 0
-                ? new Dictionary<Guid, Lead>()
-                : await _unitOfWork.Repository<Lead>().Query().Where(l => leadIds.Contains(l.Id))
-                    .ToDictionaryAsync(l => l.Id, cancellationToken);
+            // Only people who tapped Yes on this campaign: anyone else's saved details came from somewhere else.
+            // Found by number, because the bot saves the answers on whichever of the number's leads it is talking to.
+            var phones = rows.Where(r => r.Interested && r.Phone.Length > 0).Select(r => "+" + r.Phone).Distinct().ToList();
+            var leads = phones.Count == 0
+                ? new Dictionary<string, Lead>()
+                : (await _unitOfWork.Repository<Lead>().Query().Where(l => l.Phone != null && phones.Contains(l.Phone)).ToListAsync(cancellationToken))
+                    .GroupBy(l => l.Phone!).ToDictionary(g => g.Key, g => g.MaxBy(l => l.UpdatedAtUtc ?? l.CreatedAtUtc)!);
 
             return rows.Select(m => new WhatsAppCampaignMessageDto
             {
                 Id = m.Id, Name = m.Name, Phone = m.Phone, Status = m.Status, Error = m.Error, SentAtUtc = m.SentAtUtc, Interested = m.Interested,
-                ResponseAnswers = m.SourceId is not null && leads.TryGetValue(m.SourceId.Value, out var lead) ? BuildResponseAnswers(lead) : null,
+                ResponseAnswers = m.Interested && leads.TryGetValue("+" + m.Phone, out var lead) ? BuildResponseAnswers(lead) : null,
             }).ToList();
         }
 
@@ -268,9 +274,10 @@ namespace iucs.ace.application.Services
                     cancellationToken);
                 if (request.ScheduledAtUtc is null && audienceCount.WillReceive == 0)
                     throw new DomainValidationException("Nobody in this group can get the message. Check their phone numbers.");
-                if (audienceCount.WillReceive > audienceCount.MaxBatchRecipients)
+                // Too big for one campaign: split into several, one per MaxBatchRecipients, spread MinutesBetweenSplitBatches apart.
+                if (audienceCount.WillReceive > audienceCount.MaxBatchRecipients * MaxSplitBatches)
                     throw new DomainValidationException(
-                        $"This would reach {audienceCount.WillReceive} people, more than the limit of {audienceCount.MaxBatchRecipients} in one campaign. Split it into smaller batches.");
+                        $"This would reach {audienceCount.WillReceive} people, too many even split into batches of {audienceCount.MaxBatchRecipients}. Choose a smaller group.");
 
                 if (request.Audience == WhatsAppAudience.Batch)
                     batchName = await _unitOfWork.Repository<Batch>().Query()
@@ -316,38 +323,55 @@ namespace iucs.ace.application.Services
                 variables[key] = value;
             }
 
-            var campaign = new WhatsAppCampaign
+            // Over the per-campaign limit: one campaign per shard of the same audience, each re-evaluated at its own
+            // scheduled time (see AudienceAsync's Shard filter), so together they reach everyone exactly once.
+            var shardCount = once && audienceCount!.WillReceive > audienceCount.MaxBatchRecipients
+                ? (int)Math.Ceiling(audienceCount.WillReceive / (double)audienceCount.MaxBatchRecipients)
+                : 1;
+            var baseline = once ? DateTime.SpecifyKind(request.ScheduledAtUtc?.ToUniversalTime() ?? now, DateTimeKind.Utc) : now;
+            var shareSize = shardCount > 1 ? audienceCount!.WillReceive / shardCount : audienceCount?.WillReceive ?? 0;
+
+            Guid firstId = default;
+            for (var shard = 0; shard < shardCount; shard++)
             {
-                Name = name,
-                Trigger = request.Trigger,
-                Status = once ? WhatsAppCampaignStatus.Scheduled : WhatsAppCampaignStatus.Active,
-                TemplateName = template.Name,
-                TemplateLanguage = template.Language,
-                TemplateBody = Clip(template.Body, 2000),
-                VariablesJson = JsonSerializer.Serialize(variables),
-                Audience = once ? request.Audience : null,
-                BatchId = once && request.Audience == WhatsAppAudience.Batch ? request.BatchId : null,
-                LeadStatus = once && request.Audience == WhatsAppAudience.Leads ? request.LeadStatus : null,
-                LeadGroup = once && request.Audience == WhatsAppAudience.Leads ? Group(request.LeadGroup) : null,
-                Offset = once ? 0 : request.Offset,
-                AsksDetails = request.AsksDetails,
-                ScheduledAtUtc = once ? DateTime.SpecifyKind(request.ScheduledAtUtc?.ToUniversalTime() ?? now, DateTimeKind.Utc) : null,
-                ActivatedAtUtc = once ? null : now,
-            };
-            await Campaigns.AddAsync(campaign, cancellationToken);
-            await _unitOfWork.Repository<WhatsAppComplianceLog>().AddAsync(new WhatsAppComplianceLog
-            {
-                CampaignId = campaign.Id,
-                CampaignName = campaign.Name,
-                Trigger = campaign.Trigger,
-                Audience = DescribeAudience(request, batchName),
-                AudienceSize = audienceCount?.WillReceive ?? 0,
-                TemplateName = template.Name,
-                TemplateCategory = template.Category,
-                ConsentConfirmed = request.ConsentConfirmed,
-            }, cancellationToken);
+                var campaign = new WhatsAppCampaign
+                {
+                    Name = shardCount > 1 ? $"{Clip(name, 80)} (batch {shard + 1} of {shardCount})" : name,
+                    Trigger = request.Trigger,
+                    Status = once ? WhatsAppCampaignStatus.Scheduled : WhatsAppCampaignStatus.Active,
+                    TemplateName = template.Name,
+                    TemplateLanguage = template.Language,
+                    TemplateBody = Clip(template.Body, 2000),
+                    VariablesJson = JsonSerializer.Serialize(variables),
+                    Audience = once ? request.Audience : null,
+                    BatchId = once && request.Audience == WhatsAppAudience.Batch ? request.BatchId : null,
+                    LeadStatus = once && request.Audience == WhatsAppAudience.Leads ? request.LeadStatus : null,
+                    LeadGroup = once && request.Audience == WhatsAppAudience.Leads ? Group(request.LeadGroup) : null,
+                    Offset = once ? 0 : request.Offset,
+                    AsksDetails = request.AsksDetails,
+                    ScheduledAtUtc = once ? baseline.AddMinutes(shard * MinutesBetweenSplitBatches) : null,
+                    ActivatedAtUtc = once ? null : now,
+                    ShardIndex = shardCount > 1 ? shard : null,
+                    ShardCount = shardCount > 1 ? shardCount : null,
+                };
+                await Campaigns.AddAsync(campaign, cancellationToken);
+                await _unitOfWork.Repository<WhatsAppComplianceLog>().AddAsync(new WhatsAppComplianceLog
+                {
+                    CampaignId = campaign.Id,
+                    CampaignName = campaign.Name,
+                    Trigger = campaign.Trigger,
+                    Audience = DescribeAudience(request, batchName),
+                    // The exact per-shard size is only known once it sends; this is the planned share.
+                    AudienceSize = shard == shardCount - 1 ? (audienceCount?.WillReceive ?? 0) - shareSize * (shardCount - 1) : shareSize,
+                    TemplateName = template.Name,
+                    TemplateCategory = template.Category,
+                    ConsentConfirmed = request.ConsentConfirmed,
+                }, cancellationToken);
+                if (shard == 0) firstId = campaign.Id;
+            }
+
             await _unitOfWork.SaveChangesAsync(cancellationToken);
-            return campaign.Id;
+            return firstId;
         }
 
         /// <summary>Every batch's consent proof, newest first, for the Compliance screen.</summary>
@@ -481,6 +505,9 @@ namespace iucs.ace.application.Services
                     if (campaign.Status == WhatsAppCampaignStatus.Scheduled)
                     {
                         people = await AudienceAsync(campaign.Audience!.Value, campaign.BatchId, campaign.LeadStatus, campaign.LeadGroup, ct);
+                        // By number, not by lead: two leads sharing a number stay in one batch, where the second is dropped.
+                        if (campaign.ShardCount is > 1 and var shards)
+                            people = people.Where(p => Shard(NormalisePhone(p.Phone) ?? p.Key, shards) == campaign.ShardIndex).ToList();
                         campaign.Status = WhatsAppCampaignStatus.Sending;
                     }
                     else if (campaign.Status == WhatsAppCampaignStatus.Active)
@@ -701,6 +728,17 @@ namespace iucs.ace.application.Services
         private static void CheckAudience(WhatsAppAudience audience, Guid? batchId)
         {
             if (audience == WhatsAppAudience.Batch && batchId is null) throw new DomainValidationException("Choose a batch.");
+        }
+
+        /// <summary>
+        /// Which of <paramref name="shardCount"/> equal slots this key falls in, stable across process
+        /// restarts and .NET versions (FNV-1a; string.GetHashCode is randomised per run and unsuitable).
+        /// </summary>
+        private static int Shard(string key, int shardCount)
+        {
+            var hash = 2166136261u;
+            foreach (var b in System.Text.Encoding.UTF8.GetBytes(key)) hash = (hash ^ b) * 16777619u;
+            return (int)(hash % (uint)shardCount);
         }
 
         private async Task<List<Candidate>> AudienceAsync(
