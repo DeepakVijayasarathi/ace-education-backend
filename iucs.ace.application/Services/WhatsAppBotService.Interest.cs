@@ -21,6 +21,18 @@ namespace iucs.ace.application.Services
         private const string CoursePrefix = "course:";
         private const string NotSure = "Not sure yet";
 
+        /// <summary>The courses offered on WhatsApp, in order. Category finds the teachers for a demo.</summary>
+        private static readonly (string Name, string Category)[] OfferedCourses =
+        [
+            ("Junior Readers", "Phonics"),
+            ("Phonics", "Phonics"),
+            ("Grammar Level 1", "Grammar"),
+            ("Grammar Level 2", "Grammar"),
+            ("Public Speaking", "Public Speaking"),
+            ("Creative Writing", "Creative Writing"),
+            ("Maths", "Maths"),
+        ];
+
         /// <summary>WhatsApp only allows free replies for 24 hours after the parent's last message.</summary>
         private static readonly TimeSpan FormLife = TimeSpan.FromHours(24);
 
@@ -131,8 +143,7 @@ namespace iucs.ace.application.Services
                     if (text.Length == 0) return new Turn(new WhatsAppReply("Please type your child's age, for example: 6 years.", []), "Was asked for the child's age again", false);
                     form.Step = WhatsAppInterestStep.Course;
                     var age = Clip(text, 30);
-                    var courses = await _unitOfWork.Repository<CourseCategory>().Query().Select(c => c.Name).Distinct().OrderBy(n => n).Take(9).ToListAsync(cancellationToken);
-                    var options = courses.Append(NotSure).Select(c => new WhatsAppOption(Clip(CoursePrefix + c, 200), Clip(c, 24))).ToList();
+                    var options = OfferedCourses.Select(c => new WhatsAppOption(CoursePrefix + c.Name, c.Name)).ToList();
                     return new Turn(new WhatsAppReply("Which course are you interested in?", options, "Choose a course"), $"Child's age: {age}", false, lead => lead.ChildAge = age);
                 }
                 case WhatsAppInterestStep.Course:

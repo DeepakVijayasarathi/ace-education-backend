@@ -427,7 +427,9 @@ namespace iucs.ace.tests
             Assert.Equal("Thank you, Asha Rao! What is your child's name?", (await Say(" Asha   Rao ")).Reply.Body);
             Assert.Equal("How old is Kabir?", (await Say("Kabir")).Reply.Body);
             var courses = (await Say("6 years")).Reply;
-            Assert.Equal(new[] { "course:Phonics", "course:Not sure yet" }, courses.Options.Select(o => o.Id).ToArray());
+            Assert.Equal(
+                new[] { "Junior Readers", "Phonics", "Grammar Level 1", "Grammar Level 2", "Public Speaking", "Creative Writing", "Maths" },
+                courses.Options.Select(o => o.Title).ToArray());
             // No teacher, so no free demo time: the form asks for a call time instead.
             Assert.Contains("counsellor to call you", (await Say(null, "course:Phonics")).Reply.Body);
             Assert.True((await Say(null, "call:evening")).Alert);

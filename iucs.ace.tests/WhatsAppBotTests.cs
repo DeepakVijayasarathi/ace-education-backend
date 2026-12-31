@@ -541,6 +541,25 @@ namespace iucs.ace.tests
             Assert.Equal(reply.Options.Count, reply.Options.Select(o => o.Title).Distinct().Count());
         }
 
+        [Theory]
+        [InlineData("Junior Readers", "Phonics")]
+        [InlineData("Grammar Level 1", "Grammar")]
+        [InlineData("Grammar Level 2", "Grammar")]
+        public async Task A_course_level_books_a_teacher_of_its_department(string course, string category)
+        {
+            _db.Context.Add(new CourseCategory { Name = category, DepartmentId = WellKnownDepartments.Phonics });
+            await _bot.SaveSettingsAsync(new() { IsEnabled = true, VerifyToken = "t", AppSecret = "s" });
+            await TeacherAsync(WellKnownDepartments.Maths);
+            var teacher = await TeacherAsync(WellKnownDepartments.Phonics);
+
+            var days = await UntilDaysAsync("course:" + course);
+            var booked = (await Say((await Say(days.Options[1].Id))!.Reply.Options[0].Id))!;
+
+            Assert.Equal(teacher.Id, Assert.Single(await LiveDemosAsync()).TeacherProfileId);
+            Assert.Equal(course, booked.Lead.Interest);
+            Assert.Contains($"Kabir: {course}", booked.Reply.Body);
+        }
+
         [Fact]
         public async Task A_parent_books_moves_and_cancels_a_demo_inside_WhatsApp()
         {

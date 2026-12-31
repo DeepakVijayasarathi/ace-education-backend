@@ -374,6 +374,7 @@ namespace iucs.ace.application.Services
         {
             if (string.IsNullOrWhiteSpace(course)) return null;
             var name = course.Trim().ToLower();
+            name = OfferedCourses.FirstOrDefault(c => c.Name.ToLower() == name).Category?.ToLower() ?? name;
             var ids = await _unitOfWork.Repository<CourseCategory>().Query()
                 .Where(c => c.Name.ToLower() == name).Select(c => c.DepartmentId).Distinct().ToListAsync(cancellationToken);
             if (ids.Count != 1) return null;
