@@ -170,6 +170,17 @@ namespace iucs.ace.tests
             await _db.Context.SaveChangesAsync();
 
             Assert.Equal(13, await _db.Context.MenuItems.CountAsync(m => m.Section == "Marketing"));
+
+            // Pages added later go right after the page they belong with.
+            for (var i = 0; i < 2; i++)
+            {
+                await DatabaseInitializer.EnsureExtraFeatureMenusAsync(_db.Context);
+                await _db.Context.SaveChangesAsync();
+            }
+            var paths = await _db.Context.MenuItems.Where(m => m.Section == "Marketing").OrderBy(m => m.SortOrder).Select(m => m.Path).ToListAsync();
+            Assert.Equal("/admin/marketing/groups", paths[paths.IndexOf("/admin/marketing/enquiries") + 1]);
+            foreach (var path in new[] { "/admin/marketing/groups", "/admin/whatsapp-log", "/admin/whatsapp-templates" })
+                Assert.Equal(1, await _db.Context.MenuItems.CountAsync(m => m.Path == path));
         }
     }
 }

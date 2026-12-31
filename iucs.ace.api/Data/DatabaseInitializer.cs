@@ -304,6 +304,14 @@ namespace iucs.ace.api.Data
             ("admin", "deletion-requests", "Account Deletion", "UserX", "UserManagement", "users"),
             ("subadmin", "deletion-requests", "Account Deletion", "UserX", "UserManagement", "users"),
             ("admin", "whatsapp-campaigns", "WhatsApp Campaigns", "MessageCircle", "Communication", "bulk-email"),
+            ("admin", "search-users", "Search Users", "UserSearch", "UserManagement", "users"),
+            ("subadmin", "search-users", "Search Users", "UserSearch", "UserManagement", "users"),
+            ("admission", "search-users", "Search Users", "UserSearch", "UserManagement", "users"),
+            ("admin", "demo-teacher-assignment", "Teacher Assignment", "UserCog", "Admission", "demo-scheduling"),
+            ("teacher", "students", "My Students", "Users", "SessionCalendarManagement", "classes"),
+            ("admin", "whatsapp-log", "WhatsApp Log", "History", "Communication", "whatsapp-campaigns"),
+            ("admin", "whatsapp-templates", "WhatsApp Templates", "FileText", "Communication", "whatsapp-log"),
+            ("admin", "marketing/groups", "Lead Groups", "Users", "Admission", "marketing/enquiries"),
             ("admin", "whatsapp-bot", "WhatsApp Bot", "MessageCircle", null, "settings"),
             ("subadmin", "my-attendance", "My Attendance", "CalendarCheck", null, "my-leave"),
             ("coordinator", "my-attendance", "My Attendance", "CalendarCheck", null, "my-leave"),
@@ -321,7 +329,7 @@ namespace iucs.ace.api.Data
 
         /// <summary>
         /// Adds the menu entries for exams, student records, finance extras, games and the rest,
-        /// each in the section of a related existing item. Idempotent per path.
+        /// each right after a related existing item. Idempotent per path.
         /// </summary>
         public static async Task EnsureExtraFeatureMenusAsync(AceDbContext context)
         {
@@ -337,6 +345,7 @@ namespace iucs.ace.api.Data
 
                 var anchor = existing.FirstOrDefault(m => m.Path == $"/{portal}/{anchorSlug}")
                     ?? existing.OrderByDescending(m => m.SectionOrder).ThenByDescending(m => m.SortOrder).First();
+                foreach (var later in existing.Where(m => m.Section == anchor.Section && m.SortOrder > anchor.SortOrder)) later.SortOrder++;
                 context.MenuItems.Add(new MenuItem
                 {
                     Portal = portal,
@@ -345,7 +354,7 @@ namespace iucs.ace.api.Data
                     Label = label,
                     Path = path,
                     Icon = icon,
-                    SortOrder = existing.Where(m => m.Section == anchor.Section).Max(m => (int?)m.SortOrder) + 1 ?? anchor.SortOrder + 1,
+                    SortOrder = anchor.SortOrder + 1,
                     IsActive = true,
                     RequiredModule = module,
                 });
