@@ -50,6 +50,9 @@ namespace iucs.ace.domain.Entities.WhatsApp
         /// <summary>The template's first button means Yes and starts the short details form.</summary>
         public bool AsksDetails { get; set; }
 
+        /// <summary>People blocked by Meta's per-person limit on offers get one more try a day later.</summary>
+        public bool AutoRetry { get; set; }
+
         public DateTime? ScheduledAtUtc { get; set; }
 
         /// <summary>When the automation was last switched on. Enquiries from before that are left alone.</summary>
@@ -114,6 +117,9 @@ namespace iucs.ace.domain.Entities.WhatsApp
 
         /// <summary>When they tapped Yes.</summary>
         public DateTime? InterestedAtUtc { get; set; }
+
+        /// <summary>When it went back in the queue for its one automatic retry.</summary>
+        public DateTime? RetriedAtUtc { get; set; }
     }
 
     /// <summary>Where one number is in the details form after tapping Yes. The answers are on the lead.</summary>

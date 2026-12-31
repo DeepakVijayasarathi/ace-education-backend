@@ -96,6 +96,12 @@ namespace iucs.ace.application.Services
         /// <summary>A template is held when more than this share of its last hour failed. Old lists always have some dead numbers.</summary>
         private const int MaxFailedPercent = 30;
 
+        /// <summary>In Meta's error 131049: this person already got as many offers, from all businesses, as Meta allows.</summary>
+        private const string PersonLimit = "healthy ecosystem engagement";
+
+        /// <summary>Meta asks for at least this long before a blocked person is tried again; sooner fails and can extend the block.</summary>
+        private static readonly TimeSpan PersonLimitWait = TimeSpan.FromHours(24);
+
         /// <summary>On a campaign someone told to try again now: one small group goes out even while its template is failing.</summary>
         private const string TryingAgain = "Trying again now.";
 
@@ -376,6 +382,7 @@ namespace iucs.ace.application.Services
                     LeadGroup = once && request.Audience == WhatsAppAudience.Leads ? Group(request.LeadGroup) : null,
                     Offset = once ? 0 : request.Offset,
                     AsksDetails = request.AsksDetails,
+                    AutoRetry = once && request.AutoRetry,
                     ScheduledAtUtc = once ? baseline.AddMinutes(shard * MinutesBetweenSplitBatches) : null,
                     ActivatedAtUtc = once ? null : now,
                     ShardIndex = shardCount > 1 ? shard : null,
@@ -519,14 +526,46 @@ namespace iucs.ace.application.Services
 
         // ---------------------------------------------------------------- queue
 
+        /// <summary>Puts people blocked by Meta's per-person limit back in the queue, once each.</summary>
+        private async Task<int> QueueRetriesAsync(DateTime nowUtc, CancellationToken cancellationToken)
+        {
+            var before = nowUtc - PersonLimitWait;
+            // Not after days of downtime: the offer is old news by then.
+            var after = before.AddHours(-48);
+            var campaigns = await Messages.Query()
+                .Where(m => m.Status == WhatsAppMessageStatus.Failed && m.RetriedAtUtc == null && m.SentAtUtc <= before && m.SentAtUtc >= after
+                    && m.Error != null && m.Error.Contains(PersonLimit) && m.Campaign.AutoRetry
+                    && (m.Campaign.Status == WhatsAppCampaignStatus.Sending || m.Campaign.Status == WhatsAppCampaignStatus.Completed))
+                .Select(m => m.CampaignId).Distinct().ToListAsync(cancellationToken);
+
+            var queued = 0;
+            foreach (var id in campaigns)
+            {
+                // The campaign first: if the server stops in between, the people are still failed and are found again.
+                if (await Campaigns.ExecuteUpdateAsync(
+                        c => c.Id == id && (c.Status == WhatsAppCampaignStatus.Sending || c.Status == WhatsAppCampaignStatus.Completed),
+                        s => s.SetProperty(c => c.Status, WhatsAppCampaignStatus.Sending), cancellationToken) == 0) continue;
+                queued += await Messages.ExecuteUpdateAsync(
+                    m => m.CampaignId == id && m.Status == WhatsAppMessageStatus.Failed && m.RetriedAtUtc == null
+                        && m.SentAtUtc <= before && m.SentAtUtc >= after && m.Error != null && m.Error.Contains(PersonLimit),
+                    s => s.SetProperty(m => m.Status, WhatsAppMessageStatus.Pending).SetProperty(m => m.RetriedAtUtc, nowUtc)
+                        .SetProperty(m => m.Error, (string?)null).SetProperty(m => m.ProviderMessageId, (string?)null)
+                        .SetProperty(m => m.SentAtUtc, (DateTime?)null).SetProperty(m => m.UpdatedAtUtc, nowUtc),
+                    cancellationToken);
+            }
+
+            return queued;
+        }
+
         public async Task<int> QueueDueAsync(DateTime nowUtc, CancellationToken cancellationToken = default)
         {
+            var retried = await QueueRetriesAsync(nowUtc, cancellationToken);
             var due = await Campaigns.Query()
                 .Where(c => c.Status == WhatsAppCampaignStatus.Active
                     || (c.Status == WhatsAppCampaignStatus.Scheduled && c.ScheduledAtUtc <= nowUtc))
                 .Select(c => c.Id).ToListAsync(cancellationToken);
 
-            var queued = 0;
+            var queued = retried;
             foreach (var id in due)
             {
                 // Serializable: the status change and its messages are saved together, or a cancel wins.
@@ -713,7 +752,7 @@ namespace iucs.ace.application.Services
                 // Meta caps how many offers one person gets from all businesses (131049) and leaves some people out for an
                 // experiment (130472). Both are about that person only, so they say nothing about the template.
                 var recent = Messages.Query().Where(m => m.Campaign.TemplateName == template.Key && (m.SentAtUtc ?? m.UpdatedAtUtc) >= hourAgo
-                    && (m.Error == null || !(m.Error.Contains("healthy ecosystem engagement") || m.Error.Contains("part of an experiment"))));
+                    && (m.Error == null || !(m.Error.Contains(PersonLimit) || m.Error.Contains("part of an experiment"))));
                 var failed = await recent.CountAsync(m => m.Status == WhatsAppMessageStatus.Failed, cancellationToken);
                 var total = failed + await recent.CountAsync(m => m.Status == WhatsAppMessageStatus.Sent
                     || m.Status == WhatsAppMessageStatus.Delivered || m.Status == WhatsAppMessageStatus.Read, cancellationToken);

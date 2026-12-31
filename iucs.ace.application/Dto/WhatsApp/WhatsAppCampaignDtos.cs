@@ -154,6 +154,9 @@ namespace iucs.ace.application.Dto.WhatsApp
         /// <summary>First template button is Yes: ask for the name and details, and save them as a lead.</summary>
         public bool AsksDetails { get; set; }
 
+        /// <summary>Only for a single send: people blocked by Meta's per-person limit get one more try after 24 hours.</summary>
+        public bool AutoRetry { get; set; }
+
         /// <summary>Null sends now. Only for a single send.</summary>
         public DateTime? ScheduledAtUtc { get; set; }
 
