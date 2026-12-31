@@ -128,4 +128,22 @@ namespace iucs.ace.application.Dto.Marketing
         /// <summary>Null leaves the groups as they are.</summary>
         public List<string>? Groups { get; set; }
     }
+
+    /// <summary>Puts many leads in one group, or takes them out of it.</summary>
+    public class AssignLeadGroupRequest
+    {
+        [Required, MinLength(1), MaxLength(10000)] public List<Guid> LeadIds { get; set; } = [];
+        [Required, MaxLength(100)] public string Group { get; set; } = null!;
+
+        /// <summary>True takes the leads out of the group.</summary>
+        public bool Remove { get; set; }
+    }
+
+    public class DeleteLeadsRequest
+    {
+        [Required, MinLength(1), MaxLength(10000)] public List<Guid> LeadIds { get; set; } = [];
+    }
+
+    /// <summary>Full counts leads that already have too many groups to take one more.</summary>
+    public record AssignLeadGroupResult(int Changed, int Full);
 }

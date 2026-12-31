@@ -56,6 +56,42 @@ namespace iucs.ace.tests
         }
 
         [Fact]
+        public async Task Many_leads_join_and_leave_a_group_and_keep_their_other_groups()
+        {
+            var a = await _service.AddManualAsync(new ManualLeadRequest { Name = "A", Phone = "9876543210", Groups = ["Grammar Level 1"] });
+            var b = await _service.AddManualAsync(new ManualLeadRequest { Name = "B", Phone = "9876543211", Groups = ["Grammar"] });
+            var full = await _service.AddManualAsync(new ManualLeadRequest
+            {
+                Name = "Full", Phone = "9876543212", Groups = Enumerable.Range(0, 5).Select(i => new string((char)('a' + i), 97)).ToList(),
+            });
+            var other = await _service.AddManualAsync(new ManualLeadRequest { Name = "Other", Phone = "9876543213" });
+            List<Guid> ids = [a.Id, b.Id, full.Id];
+
+            Assert.Equal(new AssignLeadGroupResult(1, 1), await _service.AssignGroupAsync(new() { LeadIds = ids, Group = " Grammar " }));
+            Assert.Equal(new[] { "Grammar Level 1", "Grammar" }, (await _service.GetAsync(a.Id)).Groups);
+            Assert.Equal(new[] { "Grammar" }, (await _service.GetAsync(b.Id)).Groups);
+            Assert.Empty((await _service.GetAsync(other.Id)).Groups);
+
+            Assert.Equal(new AssignLeadGroupResult(2, 0), await _service.AssignGroupAsync(new() { LeadIds = ids, Group = "grammar", Remove = true }));
+            Assert.Equal(new[] { "Grammar Level 1" }, (await _service.GetAsync(a.Id)).Groups);
+            Assert.Empty((await _service.GetAsync(b.Id)).Groups);
+
+            await Assert.ThrowsAsync<DomainValidationException>(() => _service.AssignGroupAsync(new() { LeadIds = ids, Group = "a;b" }));
+        }
+
+        [Fact]
+        public async Task Deleting_many_leads_hides_only_those_and_keeps_their_records()
+        {
+            var a = await _service.AddManualAsync(new ManualLeadRequest { Name = "A", Phone = "9876543210" });
+            var b = await _service.AddManualAsync(new ManualLeadRequest { Name = "B", Phone = "9876543211" });
+            var kept = await _service.AddManualAsync(new ManualLeadRequest { Name = "Kept", Phone = "9876543212" });
+
+            Assert.Equal(2, await _service.DeleteManyAsync([a.Id, b.Id, Guid.NewGuid()]));
+            Assert.Equal(kept.Id, Assert.Single(await _service.ListAsync()).Id);
+            Assert.Equal(3, await _db.Context.Set<Lead>().IgnoreQueryFilters().CountAsync());
+        }
+
+        [Fact]
         public async Task Closing_a_lead_clears_its_follow_up_date()
         {
             var lead = await _service.AddManualAsync(new ManualLeadRequest { Name = "Asha", Phone = "9876543210" });

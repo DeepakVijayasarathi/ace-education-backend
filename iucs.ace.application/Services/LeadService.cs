@@ -19,9 +19,13 @@ namespace iucs.ace.application.Services
         Task<IReadOnlyList<LeadDto>> ListAsync(CancellationToken cancellationToken = default);
         Task<LeadDto> GetAsync(Guid id, CancellationToken cancellationToken = default);
         Task<LeadDto> UpdateAsync(Guid id, UpdateLeadRequest request, CancellationToken cancellationToken = default);
+        /// <summary>Puts many leads in a group or takes them out. Their other groups stay as they are.</summary>
+        Task<AssignLeadGroupResult> AssignGroupAsync(AssignLeadGroupRequest request, CancellationToken cancellationToken = default);
         /// <summary>Books a demo from a lead. A second child gets their own lead, and that one is returned.</summary>
         Task<LeadDto> BookDemoAsync(Guid id, BookLeadDemoRequest request, CancellationToken cancellationToken = default);
         Task DeleteAsync(Guid id, CancellationToken cancellationToken = default);
+        /// <summary>Deletes many leads, all or none. Returns how many were still there.</summary>
+        Task<int> DeleteManyAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken = default);
     }
 
     public class LeadService : ILeadService
@@ -115,6 +119,32 @@ namespace iucs.ace.application.Services
             return await ReadAsync(lead, cancellationToken);
         }
 
+        public async Task<AssignLeadGroupResult> AssignGroupAsync(AssignLeadGroupRequest request, CancellationToken cancellationToken = default)
+        {
+            var group = JoinGroups([request.Group]) ?? throw new DomainValidationException("Choose a group.");
+            var ids = request.LeadIds.Distinct().ToList();
+            var leads = await Leads.TrackedQuery().Where(l => ids.Contains(l.Id)).ToListAsync(cancellationToken);
+            int changed = 0, full = 0;
+            foreach (var lead in leads)
+            {
+                var current = SplitGroups(lead.Groups);
+                if (current.Contains(group, StringComparer.OrdinalIgnoreCase) != request.Remove) continue;
+                var next = request.Remove
+                    ? current.Where(g => !string.Equals(g, group, StringComparison.OrdinalIgnoreCase)).ToArray()
+                    : [.. current, group];
+                if (!request.Remove && string.Join(GroupSeparator, next).Length > MaxGroupsLength)
+                {
+                    full++;
+                    continue;
+                }
+                lead.Groups = Clean(string.Join(GroupSeparator, next));
+                changed++;
+            }
+
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+            return new AssignLeadGroupResult(changed, full);
+        }
+
         public async Task<LeadDto> BookDemoAsync(Guid id, BookLeadDemoRequest request, CancellationToken cancellationToken = default)
         {
             var demos = _demos ?? throw new InvalidOperationException("Demo booking is not available here.");
@@ -163,6 +193,14 @@ namespace iucs.ace.application.Services
             await _unitOfWork.SaveChangesAsync(cancellationToken);
         }
 
+        public async Task<int> DeleteManyAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken = default)
+        {
+            var leads = await Leads.TrackedQuery().Where(l => ids.Contains(l.Id)).ToListAsync(cancellationToken);
+            foreach (var lead in leads) Leads.Remove(lead);
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+            return leads.Count;
+        }
+
         private async Task<Lead> FindAsync(Guid id, CancellationToken cancellationToken) =>
             await Leads.FirstOrDefaultAsync(l => l.Id == id, cancellationToken)
                 ?? throw new NotFoundException("That enquiry no longer exists.");
@@ -176,6 +214,7 @@ namespace iucs.ace.application.Services
         private static string Digits(string value) => new(value.Where(char.IsDigit).ToArray());
 
         private const string GroupSeparator = "; ";
+        private const int MaxGroupsLength = 500;
 
         internal static string[] SplitGroups(string? groups) =>
             groups?.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [];
@@ -186,7 +225,7 @@ namespace iucs.ace.application.Services
             if (names.Any(g => g.Length > 100 || g.Contains(';')))
                 throw new DomainValidationException("Keep each group name under 100 letters, without a semicolon.");
             var joined = string.Join(GroupSeparator, names);
-            if (joined.Length > 500) throw new DomainValidationException("That is too many groups for one lead.");
+            if (joined.Length > MaxGroupsLength) throw new DomainValidationException("That is too many groups for one lead.");
             return Clean(joined);
         }
 
