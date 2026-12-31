@@ -7771,6 +7771,10 @@ namespace iucs.ace.domain.Migrations
                         .HasColumnType("character varying(64)")
                         .HasColumnName("audience");
 
+                    b.Property<bool>("AutoRetry")
+                        .HasColumnType("boolean")
+                        .HasColumnName("auto_retry");
+
                     b.Property<Guid?>("BatchId")
                         .HasColumnType("uuid")
                         .HasColumnName("batch_id");
@@ -7943,6 +7947,10 @@ namespace iucs.ace.domain.Migrations
                     b.Property<Guid?>("RecipientUserId")
                         .HasColumnType("uuid")
                         .HasColumnName("recipient_user_id");
+
+                    b.Property<DateTime?>("RetriedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("retried_at_utc");
 
                     b.Property<DateTime?>("SentAtUtc")
                         .HasColumnType("timestamp with time zone")

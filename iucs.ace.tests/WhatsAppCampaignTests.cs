@@ -539,7 +539,11 @@ namespace iucs.ace.tests
             (request.Audience, request.TemplateName, request.Variables) = (WhatsAppAudience.Leads, "interest", new() { ["1"] = "x" });
             var id = await _service.CreateAsync(request);
             await RunAsync();
-            _db.Context.Add(new Lead { Name = "Deepan", Phone = "+919800000001", ChildAge = "8" });
+            _db.Context.Add(new Lead
+            {
+                Name = "Deepan", Phone = "+91 98000-00001", ChildAge = "8", WantsCall = true,
+                Notes = "[31 Dec 09:02] WhatsApp: CALLBACK REQUESTED: Morning\n[31 Dec 09:05] WhatsApp: CALLBACK REQUESTED: Afternoon\nSpoke to them",
+            });
             await _db.Context.SaveChangesAsync();
             Assert.All(await _service.GetMessagesAsync(id), m => Assert.Null(m.ResponseAnswers));
 
@@ -548,6 +552,7 @@ namespace iucs.ace.tests
 
             var messages = await _service.GetMessagesAsync(id);
             Assert.Equal(("Deepan", "8"), (messages.Single(m => m.Phone == "919800000001").ResponseAnswers!["Parent"], messages.Single(m => m.Phone == "919800000001").ResponseAnswers!["Age"]));
+            Assert.Equal("Afternoon", messages.Single(m => m.Phone == "919800000001").ResponseAnswers!["Callback"]);
             Assert.Null(messages.Single(m => m.Phone == "919800000002").ResponseAnswers);
         }
 
@@ -712,6 +717,77 @@ namespace iucs.ace.tests
             _db.Context.ChangeTracker.Clear();
             Assert.Equal(35, _client.Sent.Count);
             Assert.Equal(WhatsAppCampaignStatus.Completed, (await CampaignAsync(id)).Status);
+        }
+
+        [Fact]
+        public async Task Try_again_now_sends_one_small_group_from_a_held_campaign()
+        {
+            await ParentsAsync(120);
+            _client.Fail = _ => new WhatsAppSendException("Payment issue.", false);
+            var id = await _service.CreateAsync(Request());
+            await _service.QueueDueAsync(DateTime.UtcNow.AddSeconds(1));
+            await _service.SendQueuedAsync(DateTime.UtcNow.AddSeconds(1), 500);
+            await _service.SendQueuedAsync(DateTime.UtcNow.AddSeconds(2), 500);
+            _client.Fail = _ => null;
+            await _service.SendQueuedAsync(DateTime.UtcNow.AddSeconds(3), 500);
+            Assert.Empty(_client.Sent);
+
+            await _service.SetStatusAsync(id, WhatsAppCampaignStatus.Sending);
+            _db.Context.ChangeTracker.Clear();
+            await _service.SendQueuedAsync(DateTime.UtcNow.AddSeconds(4), 500);
+            Assert.Equal(50, _client.Sent.Count);
+            await Assert.ThrowsAsync<ConflictException>(() => _service.SetStatusAsync(id, WhatsAppCampaignStatus.Sending));
+        }
+
+        [Theory]
+        [InlineData("This message was not delivered to maintain healthy ecosystem engagement.")]
+        [InlineData("User's number is part of an experiment")]
+        public async Task People_Meta_leaves_out_do_not_hold_the_campaign(string reason)
+        {
+            await ParentsAsync(120);
+            var attempts = 0;
+            _client.Fail = _ => ++attempts % 2 == 0 ? new WhatsAppSendException(reason, false) : null;
+            var id = await _service.CreateAsync(Request());
+            await _service.QueueDueAsync(DateTime.UtcNow.AddSeconds(1));
+            for (var i = 1; i <= 4; i++) await _service.SendQueuedAsync(DateTime.UtcNow.AddSeconds(i), 50);
+            _db.Context.ChangeTracker.Clear();
+            Assert.Equal((120, WhatsAppCampaignStatus.Completed), (attempts, (await CampaignAsync(id)).Status));
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task People_over_Metas_personal_limit_get_one_more_try_after_a_day(bool autoRetry)
+        {
+            await ParentsAsync(2);
+            var request = Request();
+            var id = await _service.CreateAsync(request);
+            await RunAsync();
+            var blocked = (await _db.Context.WhatsAppCampaignMessages.AsNoTracking().FirstAsync()).ProviderMessageId!;
+            byte[] Blocked(string wamid) => Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(Receipt(wamid, "failed"))
+                .Replace("Undeliverable", "This message was not delivered to maintain healthy ecosystem engagement."));
+            await _service.ApplyReceiptsAsync(Blocked(blocked));
+            var offered = await CampaignAsync(id);
+            Assert.Equal((1, false), (offered.Retryable, offered.AutoRetry));
+            Assert.InRange(offered.RetryFromUtc!.Value, DateTime.UtcNow.AddHours(23.9), DateTime.UtcNow.AddHours(24));
+            await _service.SetAutoRetryAsync(id, true);
+            await _service.SetAutoRetryAsync(id, autoRetry);
+
+            await RunAsync(DateTime.UtcNow.AddHours(23));
+            Assert.Equal(2, _client.Sent.Count);
+            Assert.Equal(WhatsAppCampaignStatus.Completed, (await CampaignAsync(id)).Status);
+
+            await RunAsync(DateTime.UtcNow.AddHours(24.1));
+            Assert.Equal(autoRetry ? 3 : 2, _client.Sent.Count);
+            Assert.Equal(WhatsAppCampaignStatus.Completed, (await CampaignAsync(id)).Status);
+            if (!autoRetry) return;
+
+            // Only once, even when Meta blocks it again.
+            await _service.ApplyReceiptsAsync(Blocked("wamid.3"));
+            var after = await CampaignAsync(id);
+            Assert.Equal((1, 0), (after.Failed, after.Retryable));
+            await RunAsync(DateTime.UtcNow.AddHours(50));
+            Assert.Equal(3, _client.Sent.Count);
         }
 
         [Fact]

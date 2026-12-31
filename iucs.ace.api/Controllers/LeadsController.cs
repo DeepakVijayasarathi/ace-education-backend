@@ -153,6 +153,18 @@ namespace iucs.ace.api.Controllers
             return Ok(saved);
         }
 
+        /// <summary>Puts many enquiries in one group, or takes them out of it.</summary>
+        [HttpPost("groups")]
+        [HasPermission(PermissionModule.Admission, PermissionAction.Edit)]
+        public async Task<ActionResult<AssignLeadGroupResult>> AssignGroup(AssignLeadGroupRequest request, CancellationToken cancellationToken) =>
+            Ok(await _leads.AssignGroupAsync(request, cancellationToken));
+
+        /// <summary>Deletes many enquiries at once and returns how many.</summary>
+        [HttpPost("delete")]
+        [HasPermission(PermissionModule.Admission, PermissionAction.Edit)]
+        public async Task<ActionResult<int>> DeleteMany(DeleteLeadsRequest request, CancellationToken cancellationToken) =>
+            Ok(await _leads.DeleteManyAsync(request.LeadIds, cancellationToken));
+
         /// <summary>Writes to the parent on WhatsApp from the academy's number.</summary>
         [HttpPost("{id:guid}/whatsapp-message")]
         [HasPermission(PermissionModule.Admission, PermissionAction.Edit)]

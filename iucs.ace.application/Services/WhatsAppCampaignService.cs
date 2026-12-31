@@ -36,6 +36,9 @@ namespace iucs.ace.application.Services
         Task SubmitTemplateAsync(CreateWhatsAppTemplateRequest request, CancellationToken cancellationToken = default);
         Task SetStatusAsync(Guid campaignId, WhatsAppCampaignStatus status, CancellationToken cancellationToken = default);
 
+        /// <summary>Whether people blocked by Meta's per-person limit get one more try. Only for a single send that was not cancelled.</summary>
+        Task SetAutoRetryAsync(Guid campaignId, bool on, CancellationToken cancellationToken = default);
+
         /// <summary>Soft-deletes the campaign. Refused while it is still scheduled, sending or active — cancel or pause it first.</summary>
         Task DeleteAsync(Guid campaignId, CancellationToken cancellationToken = default);
 
@@ -96,6 +99,15 @@ namespace iucs.ace.application.Services
         /// <summary>A template is held when more than this share of its last hour failed. Old lists always have some dead numbers.</summary>
         private const int MaxFailedPercent = 30;
 
+        /// <summary>In Meta's error 131049: this person already got as many offers, from all businesses, as Meta allows.</summary>
+        private const string PersonLimit = "healthy ecosystem engagement";
+
+        /// <summary>Meta asks for at least this long before a blocked person is tried again; sooner fails and can extend the block.</summary>
+        private static readonly TimeSpan PersonLimitWait = TimeSpan.FromHours(24);
+
+        /// <summary>On a campaign someone told to try again now: one small group goes out even while its template is failing.</summary>
+        private const string TryingAgain = "Trying again now.";
+
         private readonly IUnitOfWork _unitOfWork;
         private readonly IWhatsAppTemplateClient _client;
         private readonly IConfiguration _configuration;
@@ -130,6 +142,14 @@ namespace iucs.ace.application.Services
             var interested = await Messages.Query().Where(m => ids.Contains(m.CampaignId) && m.InterestedAtUtc != null)
                 .GroupBy(m => m.CampaignId).Select(g => new { g.Key, Count = g.Count() })
                 .ToDictionaryAsync(g => g.Key, g => g.Count, cancellationToken);
+
+            var retryUntil = DateTime.UtcNow - RetryUntil;
+            var retryable = await Messages.Query()
+                .Where(m => ids.Contains(m.CampaignId) && m.Status == WhatsAppMessageStatus.Failed && m.RetriedAtUtc == null
+                    && m.SentAtUtc >= retryUntil && m.Error != null && m.Error.Contains(PersonLimit)
+                    && m.Campaign.Trigger == WhatsAppCampaignTrigger.Once && m.Campaign.Status != WhatsAppCampaignStatus.Cancelled)
+                .GroupBy(m => m.CampaignId).Select(g => new { g.Key, Count = g.Count(), Last = g.Max(m => m.SentAtUtc) })
+                .ToDictionaryAsync(g => g.Key, cancellationToken);
 
             var integration = await WhatsAppIntegrationAsync(cancellationToken);
             var config = ConfigOf(integration);
@@ -169,6 +189,9 @@ namespace iucs.ace.application.Services
                         Failed = Of(WhatsAppMessageStatus.Failed),
                         Skipped = Of(WhatsAppMessageStatus.Skipped),
                         Interested = interested.GetValueOrDefault(c.Id),
+                        AutoRetry = c.AutoRetry,
+                        Retryable = retryable.GetValueOrDefault(c.Id)?.Count ?? 0,
+                        RetryFromUtc = retryable.GetValueOrDefault(c.Id)?.Last + PersonLimitWait,
                     };
                 }).ToList(),
             };
@@ -186,16 +209,23 @@ namespace iucs.ace.application.Services
 
             // Only people who tapped Yes on this campaign: anyone else's saved details came from somewhere else.
             // Found by number, because the bot saves the answers on whichever of the number's leads it is talking to.
-            var phones = rows.Where(r => r.Interested && r.Phone.Length > 0).Select(r => "+" + r.Phone).Distinct().ToList();
-            var leads = phones.Count == 0
-                ? new Dictionary<string, Lead>()
-                : (await _unitOfWork.Repository<Lead>().Query().Where(l => l.Phone != null && phones.Contains(l.Phone)).ToListAsync(cancellationToken))
-                    .GroupBy(l => l.Phone!).ToDictionary(g => g.Key, g => g.MaxBy(l => l.UpdatedAtUtc ?? l.CreatedAtUtc)!);
+            // Staff type numbers with spaces and dashes, so only the last ten digits are compared.
+            var tails = rows.Where(r => r.Interested && r.Phone.Length > 0).Select(r => Tail(r.Phone)).ToHashSet();
+            var leads = new Dictionary<string, Lead>();
+            if (tails.Count > 0)
+            {
+                static string TailOf(string phone) => Tail(new string(phone.Where(char.IsDigit).ToArray()));
+                var numbers = await _unitOfWork.Repository<Lead>().Query().Where(l => l.Phone != null)
+                    .Select(l => new { l.Id, l.Phone }).ToListAsync(cancellationToken);
+                var ids = numbers.Where(l => tails.Contains(TailOf(l.Phone!))).Select(l => l.Id).ToList();
+                leads = (await _unitOfWork.Repository<Lead>().Query().Where(l => ids.Contains(l.Id)).ToListAsync(cancellationToken))
+                    .GroupBy(l => TailOf(l.Phone!)).ToDictionary(g => g.Key, g => g.MaxBy(l => l.UpdatedAtUtc ?? l.CreatedAtUtc)!);
+            }
 
             return rows.Select(m => new WhatsAppCampaignMessageDto
             {
                 Id = m.Id, Name = m.Name, Phone = m.Phone, Status = m.Status, Error = m.Error, SentAtUtc = m.SentAtUtc, Interested = m.Interested,
-                ResponseAnswers = m.Interested && leads.TryGetValue("+" + m.Phone, out var lead) ? BuildResponseAnswers(lead) : null,
+                ResponseAnswers = m.Interested && leads.TryGetValue(Tail(m.Phone), out var lead) ? BuildResponseAnswers(lead) : null,
             }).ToList();
         }
 
@@ -215,7 +245,12 @@ namespace iucs.ace.application.Services
             Add("Child", lead.ChildName);
             Add("Age", lead.ChildAge);
             Add("Interest", lead.Interest);
-            if (lead.WantsCall) answers["Callback"] = "Requested";
+            if (lead.WantsCall)
+            {
+                // The bot keeps the time they chose only in the notes, newest last.
+                var time = Regex.Matches(lead.Notes ?? "", @"CALLBACK REQUESTED: ([^\r\n]+)").LastOrDefault()?.Groups[1].Value.Trim();
+                answers["Callback"] = string.IsNullOrEmpty(time) ? "Requested" : time;
+            }
 
             return answers.Count > 0 ? answers : null;
         }
@@ -361,6 +396,7 @@ namespace iucs.ace.application.Services
                     LeadGroup = once && request.Audience == WhatsAppAudience.Leads ? Group(request.LeadGroup) : null,
                     Offset = once ? 0 : request.Offset,
                     AsksDetails = request.AsksDetails,
+                    AutoRetry = once && request.AutoRetry,
                     ScheduledAtUtc = once ? baseline.AddMinutes(shard * MinutesBetweenSplitBatches) : null,
                     ActivatedAtUtc = once ? null : now,
                     ShardIndex = shardCount > 1 ? shard : null,
@@ -472,7 +508,13 @@ namespace iucs.ace.application.Services
                 WhatsAppCampaignStatus.Cancelled => await Campaigns.ExecuteUpdateAsync(
                     c => c.Id == campaignId && (c.Status == WhatsAppCampaignStatus.Scheduled || c.Status == WhatsAppCampaignStatus.Sending),
                     s => s.SetProperty(c => c.Status, status), cancellationToken),
-                _ => throw new DomainValidationException("A campaign can only be paused, switched on or cancelled."),
+                // Stops waiting: after a hold, a refusal by WhatsApp or the daily limit.
+                WhatsAppCampaignStatus.Sending => await Campaigns.ExecuteUpdateAsync(
+                    c => c.Id == campaignId && c.RetryAfterUtc != null
+                        && (c.Status == WhatsAppCampaignStatus.Sending || c.Status == WhatsAppCampaignStatus.Active),
+                    s => s.SetProperty(c => c.LastError, TryingAgain).SetProperty(c => c.RetryAfterUtc, (DateTime?)null),
+                    cancellationToken),
+                _ => throw new DomainValidationException("A campaign can only be paused, switched on, tried again or cancelled."),
             };
             if (changed == 0) throw new ConflictException("This campaign has already moved on. Refresh to see its latest status.");
 
@@ -498,14 +540,57 @@ namespace iucs.ace.application.Services
 
         // ---------------------------------------------------------------- queue
 
+        public async Task SetAutoRetryAsync(Guid campaignId, bool on, CancellationToken cancellationToken = default)
+        {
+            if (await Campaigns.ExecuteUpdateAsync(
+                    c => c.Id == campaignId && c.Trigger == WhatsAppCampaignTrigger.Once && c.Status != WhatsAppCampaignStatus.Cancelled,
+                    s => s.SetProperty(c => c.AutoRetry, on), cancellationToken) == 0)
+                throw new ConflictException("This campaign cannot be retried. Refresh to see its latest status.");
+        }
+
+        /// <summary>How long after the first try a retry is still worth sending, for example after a server problem.</summary>
+        private static readonly TimeSpan RetryUntil = TimeSpan.FromHours(72);
+
+        /// <summary>Puts people blocked by Meta's per-person limit back in the queue, once each.</summary>
+        private async Task<int> QueueRetriesAsync(DateTime nowUtc, CancellationToken cancellationToken)
+        {
+            var before = nowUtc - PersonLimitWait;
+            // Not after days of downtime: the offer is old news by then.
+            var after = nowUtc - RetryUntil;
+            var campaigns = await Messages.Query()
+                .Where(m => m.Status == WhatsAppMessageStatus.Failed && m.RetriedAtUtc == null && m.SentAtUtc <= before && m.SentAtUtc >= after
+                    && m.Error != null && m.Error.Contains(PersonLimit) && m.Campaign.AutoRetry
+                    && (m.Campaign.Status == WhatsAppCampaignStatus.Sending || m.Campaign.Status == WhatsAppCampaignStatus.Completed))
+                .Select(m => m.CampaignId).Distinct().ToListAsync(cancellationToken);
+
+            var queued = 0;
+            foreach (var id in campaigns)
+            {
+                // The campaign first: if the server stops in between, the people are still failed and are found again.
+                if (await Campaigns.ExecuteUpdateAsync(
+                        c => c.Id == id && (c.Status == WhatsAppCampaignStatus.Sending || c.Status == WhatsAppCampaignStatus.Completed),
+                        s => s.SetProperty(c => c.Status, WhatsAppCampaignStatus.Sending), cancellationToken) == 0) continue;
+                queued += await Messages.ExecuteUpdateAsync(
+                    m => m.CampaignId == id && m.Status == WhatsAppMessageStatus.Failed && m.RetriedAtUtc == null
+                        && m.SentAtUtc <= before && m.SentAtUtc >= after && m.Error != null && m.Error.Contains(PersonLimit),
+                    s => s.SetProperty(m => m.Status, WhatsAppMessageStatus.Pending).SetProperty(m => m.RetriedAtUtc, nowUtc)
+                        .SetProperty(m => m.Error, (string?)null).SetProperty(m => m.ProviderMessageId, (string?)null)
+                        .SetProperty(m => m.SentAtUtc, (DateTime?)null).SetProperty(m => m.UpdatedAtUtc, nowUtc),
+                    cancellationToken);
+            }
+
+            return queued;
+        }
+
         public async Task<int> QueueDueAsync(DateTime nowUtc, CancellationToken cancellationToken = default)
         {
+            var retried = await QueueRetriesAsync(nowUtc, cancellationToken);
             var due = await Campaigns.Query()
                 .Where(c => c.Status == WhatsAppCampaignStatus.Active
                     || (c.Status == WhatsAppCampaignStatus.Scheduled && c.ScheduledAtUtc <= nowUtc))
                 .Select(c => c.Id).ToListAsync(cancellationToken);
 
-            var queued = 0;
+            var queued = retried;
             foreach (var id in due)
             {
                 // Serializable: the status change and its messages are saved together, or a cancel wins.
@@ -681,7 +766,7 @@ namespace iucs.ace.application.Services
                 .Where(c => (c.Status == WhatsAppCampaignStatus.Sending || c.Status == WhatsAppCampaignStatus.Active)
                     && (c.RetryAfterUtc == null || c.RetryAfterUtc <= nowUtc)
                     && c.Messages.Any(m => m.Status == WhatsAppMessageStatus.Pending))
-                .Select(c => new { c.Id, c.TemplateName }).ToListAsync(cancellationToken);
+                .Select(c => new { c.Id, c.TemplateName, c.LastError }).ToListAsync(cancellationToken);
             if (due.Count == 0) return 0;
 
             var hourAgo = nowUtc.AddHours(-1);
@@ -689,12 +774,16 @@ namespace iucs.ace.application.Services
             foreach (var template in due.GroupBy(c => c.TemplateName))
             {
                 // By template, so a refused promotion does not stop fee and class reminders.
-                var recent = Messages.Query().Where(m => m.Campaign.TemplateName == template.Key && (m.SentAtUtc ?? m.UpdatedAtUtc) >= hourAgo);
+                // Meta caps how many offers one person gets from all businesses (131049) and leaves some people out for an
+                // experiment (130472). Both are about that person only, so they say nothing about the template.
+                var recent = Messages.Query().Where(m => m.Campaign.TemplateName == template.Key && (m.SentAtUtc ?? m.UpdatedAtUtc) >= hourAgo
+                    && (m.Error == null || !(m.Error.Contains(PersonLimit) || m.Error.Contains("part of an experiment"))));
                 var failed = await recent.CountAsync(m => m.Status == WhatsAppMessageStatus.Failed, cancellationToken);
                 var total = failed + await recent.CountAsync(m => m.Status == WhatsAppMessageStatus.Sent
                     || m.Status == WhatsAppMessageStatus.Delivered || m.Status == WhatsAppMessageStatus.Read, cancellationToken);
 
-                if (total >= FailureSample && failed * 100 > total * MaxFailedPercent)
+                var failing = total >= FailureSample && failed * 100 > total * MaxFailedPercent;
+                if (failing && !template.Any(c => c.LastError == TryingAgain))
                 {
                     var reason = await recent.Where(m => m.Status == WhatsAppMessageStatus.Failed && m.Error != null)
                         .GroupBy(m => m.Error).OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefaultAsync(cancellationToken);
@@ -706,7 +795,7 @@ namespace iucs.ace.application.Services
 
                 running.AddRange(template.Select(c => c.Id));
                 // The first ones go out as a small test, so a problem shows before hundreds of people are used up.
-                if (total < FailureSample) max = Math.Min(max, FailureSample);
+                if (failing || total < FailureSample) max = Math.Min(max, FailureSample);
             }
 
             if (running.Count == 0) return 0;
