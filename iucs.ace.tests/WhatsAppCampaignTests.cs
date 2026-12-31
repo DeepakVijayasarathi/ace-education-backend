@@ -720,6 +720,41 @@ namespace iucs.ace.tests
         }
 
         [Fact]
+        public async Task Try_again_now_sends_one_small_group_from_a_held_campaign()
+        {
+            await ParentsAsync(120);
+            _client.Fail = _ => new WhatsAppSendException("Payment issue.", false);
+            var id = await _service.CreateAsync(Request());
+            await _service.QueueDueAsync(DateTime.UtcNow.AddSeconds(1));
+            await _service.SendQueuedAsync(DateTime.UtcNow.AddSeconds(1), 500);
+            await _service.SendQueuedAsync(DateTime.UtcNow.AddSeconds(2), 500);
+            _client.Fail = _ => null;
+            await _service.SendQueuedAsync(DateTime.UtcNow.AddSeconds(3), 500);
+            Assert.Empty(_client.Sent);
+
+            await _service.SetStatusAsync(id, WhatsAppCampaignStatus.Sending);
+            _db.Context.ChangeTracker.Clear();
+            await _service.SendQueuedAsync(DateTime.UtcNow.AddSeconds(4), 500);
+            Assert.Equal(50, _client.Sent.Count);
+            await Assert.ThrowsAsync<ConflictException>(() => _service.SetStatusAsync(id, WhatsAppCampaignStatus.Sending));
+        }
+
+        [Theory]
+        [InlineData("This message was not delivered to maintain healthy ecosystem engagement.")]
+        [InlineData("User's number is part of an experiment")]
+        public async Task People_Meta_leaves_out_do_not_hold_the_campaign(string reason)
+        {
+            await ParentsAsync(120);
+            var attempts = 0;
+            _client.Fail = _ => ++attempts % 2 == 0 ? new WhatsAppSendException(reason, false) : null;
+            var id = await _service.CreateAsync(Request());
+            await _service.QueueDueAsync(DateTime.UtcNow.AddSeconds(1));
+            for (var i = 1; i <= 4; i++) await _service.SendQueuedAsync(DateTime.UtcNow.AddSeconds(i), 50);
+            _db.Context.ChangeTracker.Clear();
+            Assert.Equal((120, WhatsAppCampaignStatus.Completed), (attempts, (await CampaignAsync(id)).Status));
+        }
+
+        [Fact]
         public async Task Templates_are_read_and_unsupported_ones_are_explained()
         {
             var http = new FakeHttp(HttpStatusCode.OK, """
