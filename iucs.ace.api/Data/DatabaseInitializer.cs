@@ -71,7 +71,7 @@ namespace iucs.ace.api.Data
             await EnsureCashPaymentMethodAsync(context);
             await EnsureSmsIntegrationAsync(context);
             await EnsureWhatsAppBusinessAccountIdAsync(context);
-            await EnsureJitsiAutoRecordConfigAsync(context);
+            await RemoveJitsiIntegrationAsync(context);
             await SeedEmailTemplatesAsync(context);
             await ReconcileJoinLinkEmailTemplatesAsync(context);
             await ReconcilePayoutEmailTemplatesAsync(context);
@@ -2015,20 +2015,6 @@ namespace iucs.ace.api.Data
                     IsSystem = true,
                     ConfigJson = Json(new() { ["apiKey"] = "", ["apiSecret"] = "" }),
                 },
-                new Integration
-                {
-                    Key = "jitsi",
-                    Name = "Jitsi Meet",
-                    Category = IntegrationCategory.VideoConferencing,
-                    Description = "Primary live classroom video conferencing (self-hosted).",
-                    IsEnabled = true,
-                    IsSystem = true,
-                    // appId/appSecret are optional: blank means every join is unsigned, exactly
-                    // today's behaviour. Set both (and turn on prosody token_verification on the
-                    // Jitsi deployment — see docs/JITSI_ARCHITECTURE.md) to require a valid,
-                    // room-scoped token to join. autoRecord defaults on to match current behaviour.
-                    ConfigJson = Json(new() { ["domain"] = "meet.techmisai.com", ["appId"] = "", ["appSecret"] = "", ["autoRecord"] = "true", ["defaultLobby"] = "true" }),
-                },
                 CashPaymentMethod());
         }
 
@@ -2110,30 +2096,12 @@ namespace iucs.ace.api.Data
         }
 
         /// <summary>
-        /// Backfills the "autoRecord" key into an already-seeded "jitsi" Integration's ConfigJson
-        /// (databases created before this toggle existed). Runs every startup, no-ops once the
-        /// key is present so it never clobbers an admin's own on/off choice made in Settings.
+        /// Classes run only on the meeting link a teacher or the office adds, so the built-in Jitsi
+        /// classroom's settings are removed from databases seeded while it existed.
         /// </summary>
-        private static async Task EnsureJitsiAutoRecordConfigAsync(AceDbContext context)
+        private static async Task RemoveJitsiIntegrationAsync(AceDbContext context)
         {
-            var jitsi = context.Integrations.Local.FirstOrDefault(i => i.Key == "jitsi")
-                ?? await context.Integrations.FirstOrDefaultAsync(i => i.Key == "jitsi");
-            if (jitsi is null)
-            {
-                return;
-            }
-
-            var config = string.IsNullOrWhiteSpace(jitsi.ConfigJson)
-                ? new Dictionary<string, string?>()
-                : JsonSerializer.Deserialize<Dictionary<string, string?>>(jitsi.ConfigJson) ?? new Dictionary<string, string?>();
-
-            if (config.ContainsKey("autoRecord"))
-            {
-                return;
-            }
-
-            config["autoRecord"] = "true";
-            jitsi.ConfigJson = JsonSerializer.Serialize(config);
+            context.Integrations.RemoveRange(await context.Integrations.Where(i => i.Key == "jitsi").ToListAsync());
         }
 
         /// <summary>

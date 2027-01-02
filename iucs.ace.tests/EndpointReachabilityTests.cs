@@ -102,8 +102,7 @@ namespace iucs.ace.tests
                 "AccountDeletion.Cancel AccountDeletion.Mine AccountDeletion.Request Auth.ChangePin Auth.EndViewAs "
                 + "Auth.Me FloatingNotes.Create FloatingNotes.Delete FloatingNotes.Mine FloatingNotes.Update "
                 + "Menus.GetMyMenu Menus.GetMyOrder Menus.SaveMyOrder Notifications.MarkAllRead Notifications.MarkRead "
-                + "Notifications.Mine Sessions.MyCalendarFeedUrl Users.Me Users.MyMeetingRoom "
-                + "Users.MyMeetingRoomRecordings Users.MyMeetingRoomShortLink Users.DeleteMyMeetingRoomRecording"),
+                + "Notifications.Mine Sessions.MyCalendarFeedUrl Users.Me"),
             ("PT", "own account only; email and department in the body are ignored",
                 "Users.UpdateMe"),
             ("PT", "non-admins get only entries they made themselves",
@@ -111,14 +110,13 @@ namespace iucs.ace.tests
             ("PT", "own chat history only",
                 "Chatbot.Ask Chatbot.History Chatbot.SubmitFeedback"),
             ("PT", "shared reference data, nothing personal",
-                "Chatbot.ActiveFaqs Holidays.List Menus.List PermissionModules.List "
-                + "Sessions.GetClassroomSettings"),
+                "Chatbot.ActiveFaqs Holidays.List Menus.List PermissionModules.List"),
             ("T", "shared reference data, nothing personal",
                 "Curriculum.Course Curriculum.Courses Assessments.Grades"),
             ("PT", "parent: own child; teacher: child in own batch",
                 "ChildResults.Get ChildResults.ReportCardPdf"),
             ("PT", "caller must be a participant of the class",
-                "Sessions.GetJitsiJoin Sessions.GetPresentation Sessions.DownloadPresentation "
+                "Sessions.GetPresentation Sessions.DownloadPresentation "
                 + "Sessions.UploadPresentation QuizQuestions.ForSession WhiteboardActivities.ForSession ClassLinks.Join"),
             ("PT", "participant only; a named child must be in the class, and a parent's own",
                 "Sessions.RecordEngagement"),
@@ -189,12 +187,10 @@ namespace iucs.ace.tests
                 "Settings.GetPublic"),
             ("public", "the secret link or signed token is the check",
                 "AdmissionPayments.Get AdmissionPayments.Start Certificates.Verify LocalStorage.GetFile "
-                + "LocalStorage.PutPart Sessions.GuestJoin Sessions.MyCalendarFeed Users.MeetingRoomGuestJoin "
+                + "LocalStorage.PutPart Sessions.MyCalendarFeed "
                 + "ClassLinks.GuestJoin"),
             ("public", "emailed demo link; the booking id is the check",
                 "DemoBookings.Join"),
-            ("public", "recorder only: shared token or IP allow-list",
-                "Sessions.FinalizeJibriRecording Sessions.GetRecordingObserverJoin"),
             ("public", "provider webhook, signature or verify token checked",
                 "PaymentsWebhook.Cashfree PaymentsWebhook.Razorpay MetaLeads.Receive MetaLeads.Verify "
                 + "WhatsAppWebhook.Receive WhatsAppWebhook.Verify"),

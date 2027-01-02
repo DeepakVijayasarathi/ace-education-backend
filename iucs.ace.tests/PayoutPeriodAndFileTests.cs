@@ -338,7 +338,7 @@ namespace iucs.ace.tests
             Assert.Equal(starts[1..3], page.Items.Select(r => r.ScheduledStartAtUtc).Order());
         }
 
-        private SessionsController Controller(Guid userId) => new(Sessions(), _storage, null!, null!)
+        private SessionsController Controller(Guid userId) => new(Sessions(), _storage, null!)
         {
             ControllerContext = new ControllerContext
             {

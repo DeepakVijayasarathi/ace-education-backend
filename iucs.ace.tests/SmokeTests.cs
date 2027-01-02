@@ -153,7 +153,7 @@ namespace iucs.ace.tests
 
             var guestId = Guid.NewGuid();
             var httpContext = new DefaultHttpContext();
-            var controller = new SessionsController(CreateSessionService(), new PresentationTestStorage(), null!, null!)
+            var controller = new SessionsController(CreateSessionService(), new PresentationTestStorage(), null!)
             {
                 ControllerContext = new ControllerContext { HttpContext = httpContext },
             };

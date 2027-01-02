@@ -24,14 +24,12 @@ namespace iucs.ace.api.Controllers
         private readonly ISessionService _sessionService;
         private readonly IFileStorage _fileStorage;
         private readonly IAcademicOpsService _academicOpsService;
-        private readonly IHubContext<ClassroomHub> _classroomHub;
 
-        public SessionsController(ISessionService sessionService, IFileStorage fileStorage, IAcademicOpsService academicOpsService, IHubContext<ClassroomHub> classroomHub)
+        public SessionsController(ISessionService sessionService, IFileStorage fileStorage, IAcademicOpsService academicOpsService)
         {
             _sessionService = sessionService;
             _fileStorage = fileStorage;
             _academicOpsService = academicOpsService;
-            _classroomHub = classroomHub;
         }
 
         // Staff console only: Teacher and Parent also carry SessionCalendarManagement:View
@@ -79,61 +77,6 @@ namespace iucs.ace.api.Controllers
         public async Task<ActionResult<ClassSessionDto>> Get(Guid id, CancellationToken cancellationToken)
         {
             return Ok(await _sessionService.GetAsync(id, cancellationToken));
-        }
-
-        /// <summary>
-        /// The room + (once configured) a signed, session-scoped join token for the live
-        /// classroom. Authorized the same way as the ClassroomHub's JoinSession — Admin, the
-        /// assigned teacher, or a parent with a child enrolled in the session's batch — so a
-        /// forwarded/leaked room name alone is never enough to join once the Jitsi deployment
-        /// enforces token verification.
-        /// </summary>
-        [HttpGet("{id:guid}/jitsi-join")]
-        [Authorize]
-        public async Task<ActionResult<JitsiJoinDto>> GetJitsiJoin(Guid id, CancellationToken cancellationToken)
-        {
-            var userId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
-            var join = await _sessionService.GetJitsiJoinAsync(id, userId, cancellationToken);
-
-            // Admin-team monitors must not wait in the lobby for the teacher to admit them. This
-            // Jitsi deployment's lobby lets nobody skip it on a moderator token alone (only room
-            // owners/members, a whitelist or the room password do — verified live on UAT), so
-            // the host's own classroom admits them instead: it's told who was just authorized
-            // here and answers that person's knock automatically (JitsiLive's staffJoining).
-            // Also the class's own teacher (client): after a drop or accidental exit she was stuck in
-            // the waiting room until the child clicked Accept. Announced the same way, so the room
-            // admits her straight back.
-            if ((join.IsMonitor || join.IsSessionTeacher) && !string.IsNullOrWhiteSpace(join.DisplayName))
-            {
-                ClassroomHub.RememberStaffArrival(join.SessionId, join.DisplayName, join.IsSessionTeacher);
-                try
-                {
-                    await _classroomHub.Clients.Group(ClassroomHub.GroupFor(join.SessionId))
-                        .SendAsync("StaffJoining", join.DisplayName, join.IsSessionTeacher, cancellationToken);
-                }
-                catch (Exception)
-                {
-                    // Best-effort: without it the monitor simply knocks like anyone else.
-                }
-            }
-            else if (!string.IsNullOrWhiteSpace(join.DisplayName))
-            {
-                // A parent/student has just been authorized and is about to land in the waiting
-                // room. Tell the teacher's screen straight away, so a child stuck at the door is
-                // visible to her (and she can admit them) instead of the first minutes of the
-                // class going by with an empty room.
-                try
-                {
-                    await _classroomHub.Clients.Group(ClassroomHub.GroupFor(join.SessionId))
-                        .SendAsync("ParticipantArriving", join.DisplayName, cancellationToken);
-                }
-                catch (Exception)
-                {
-                    // Best-effort: the teacher's own lobby-knock listener still shows them.
-                }
-            }
-
-            return Ok(join);
         }
 
         /// <summary>
@@ -190,104 +133,6 @@ namespace iucs.ace.api.Controllers
             var slug = await shortLinks.CreateAsync(joinUrl, guestLink.ExpiresAtUtc, userId, cancellationToken);
             var apiBaseUrl = $"{Request.Scheme}://{Request.Host}";
             return Ok(new { url = $"{apiBaseUrl}/m/{slug}" });
-        }
-
-        /// <summary>
-        /// Anonymous landing call the frontend's own "/guest-join" bridge page makes to resolve
-        /// a Guest Link token into a live Jitsi join. Deliberately unauthenticated — the
-        /// caretaker opening the link never logs in — the opaque, signed token itself (see
-        /// JwtTokenService.CreateGuestJoinToken) is the only credential. Marks attendance for the
-        /// bound student, when there is one, same split responsibility ClassroomHub.JoinSession
-        /// already uses between ISessionService (resolve/join) and IAcademicOpsService
-        /// (attendance) — SessionService can't depend on IAcademicOpsService directly, which
-        /// already depends back on ISessionService.
-        /// </summary>
-        [HttpPost("guest-join")]
-        [AllowAnonymous]
-        public async Task<ActionResult<GuestJoinDto>> GuestJoin(GuestJoinRequest request, CancellationToken cancellationToken)
-        {
-            var join = await _sessionService.GetGuestJoinAsync(request.Token, cancellationToken);
-            if (join.ChildId is Guid childId)
-            {
-                await _academicOpsService.CaptureGuestJoinAttendanceAsync(join.SessionId, childId, cancellationToken);
-            }
-            return Ok(join);
-        }
-
-        /// <summary>
-        /// Machine-to-machine: nginx on the Jitsi server proxies Jibri's own top-level
-        /// navigation to /&lt;room&gt; here (see docs/JITSI_ARCHITECTURE.md's recording-observer
-        /// section) instead of the bare Jitsi Meet SPA, so the recording captures our whiteboard/
-        /// quiz overlay, not just raw video tiles. Deliberately anonymous — Jibri's headless
-        /// Chrome has no logged-in user — but the token it hands back only ever admits a
-        /// moderator-less participant into one specific, currently-InProgress room, same bounded
-        /// trust model as recordings/finalize. Returns 204 when the room has no InProgress
-        /// session right now (e.g. a startup race) and isn't a Personal Meeting Room.
-        /// </summary>
-        /// <summary>
-        /// Anonymous by necessity (Jibri's headless Chrome has no logged-in user), which
-        /// otherwise means anyone on the internet who learns a personal room id -- it isn't
-        /// secret, it appears in copy-link URLs and confirmation emails -- could pull a live
-        /// join token for whatever class happens to be running in that room. Actually restricted
-        /// via <see cref="IsFromTrustedJibriHost"/>: only requests whose remote IP matches
-        /// Jibri:AllowedIps get a token; everyone else gets 403 regardless of the room being
-        /// live. Confirmed live-exploitable before this check existed -- a plain unauthenticated
-        /// request against an in-progress room returned a real 4-hour Jitsi + hub token.
-        /// </summary>
-        [HttpGet("recordings/observer-join")]
-        [AllowAnonymous]
-        public async Task<ActionResult<RecordingObserverJoinDto>> GetRecordingObserverJoin(
-            [FromQuery] string room,
-            [FromServices] IConfiguration configuration,
-            CancellationToken cancellationToken)
-        {
-            if (!IsFromTrustedJibriHost(configuration))
-            {
-                return Forbid();
-            }
-
-            var join = await _sessionService.GetLiveObserverJoinAsync(room, cancellationToken);
-            return join is null ? NoContent() : Ok(join);
-        }
-
-        /// <summary>
-        /// Jibri:AllowedIps is a CSV of IPs/CIDRs in configuration (the Jitsi server's own
-        /// outbound address by default) -- this call's own remote IP, resolved through
-        /// UseForwardedHeaders in Program.cs so it reflects the real client rather than an
-        /// intermediate reverse proxy, must match one of them. An empty/missing setting fails
-        /// closed (denies everyone) rather than open, so a blank config can't silently reopen
-        /// this to the whole internet the way [AllowAnonymous] alone did.
-        /// </summary>
-        private bool IsFromTrustedJibriHost(IConfiguration configuration)
-        {
-            var remoteIp = HttpContext.Connection.RemoteIpAddress;
-            if (remoteIp is null)
-            {
-                return false;
-            }
-
-            var normalizedRemoteIp = remoteIp.IsIPv4MappedToIPv6 ? remoteIp.MapToIPv4() : remoteIp;
-            var allowedEntries = (configuration["Jibri:AllowedIps"] ?? string.Empty)
-                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-
-            foreach (var entry in allowedEntries)
-            {
-                if (System.Net.IPAddress.TryParse(entry, out var allowedIp)
-                    && (allowedIp.IsIPv4MappedToIPv6 ? allowedIp.MapToIPv4() : allowedIp).Equals(normalizedRemoteIp))
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        /// <summary>Non-secret Jitsi settings (domain, auto-record) for whoever is about to join a live class.</summary>
-        [HttpGet("classroom-settings")]
-        [Authorize]
-        public async Task<ActionResult<ClassroomSettingsDto>> GetClassroomSettings(CancellationToken cancellationToken)
-        {
-            return Ok(await _sessionService.GetClassroomSettingsAsync(cancellationToken));
         }
 
         [HttpPost]
@@ -428,35 +273,6 @@ namespace iucs.ace.api.Controllers
             CancellationToken cancellationToken)
         {
             return Ok(await _sessionService.AddRecordingAsync(id, request, cancellationToken));
-        }
-
-        /// <summary>
-        /// Machine-to-machine: the Jibri finalize-recording hook on the video server calls this
-        /// once a recording finishes, identifying the class by Jitsi room name (it has no
-        /// ClassSession id, and no logged-in user to authorize as) — see
-        /// docs/JITSI_ARCHITECTURE.md. Deliberately anonymous at the ASP.NET auth layer: the
-        /// bearer token in the Authorization header is validated inside the service against the
-        /// same appId/appSecret as room-join tokens, which is the actual authorization here.
-        /// Returns 204 rather than a recording body when the room isn't a known ClassSession —
-        /// not an error: a Personal Meeting Room recording is saved for the room's owner
-        /// instead, and anything else has nothing to attach to.
-        /// </summary>
-        [HttpPost("recordings/finalize")]
-        [AllowAnonymous]
-        public async Task<ActionResult<SessionRecordingDto>> FinalizeJibriRecording(
-            FinalizeJibriRecordingRequest request,
-            CancellationToken cancellationToken)
-        {
-            string? bearerToken = null;
-            var header = Request.Headers.Authorization.ToString();
-            if (header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
-            {
-                bearerToken = header["Bearer ".Length..];
-            }
-
-            var recording = await _sessionService.FinalizeJibriRecordingAsync(
-                request.RoomName, bearerToken, request.StorageUrl, request.DurationSeconds, cancellationToken);
-            return recording is null ? NoContent() : Ok(recording);
         }
 
         /// <summary>
