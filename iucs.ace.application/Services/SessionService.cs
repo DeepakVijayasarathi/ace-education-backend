@@ -165,6 +165,18 @@ namespace iucs.ace.application.Services
                 }
             }
 
+            if (batchIds.Count > 0)
+            {
+                var courseByBatch = await _unitOfWork.Repository<Batch>().Query()
+                    .Where(b => batchIds.Contains(b.Id))
+                    .Select(b => new { b.Id, b.Course.Name })
+                    .ToDictionaryAsync(b => b.Id, b => b.Name, cancellationToken);
+                foreach (var dto in dtos)
+                {
+                    dto.CourseName = dto.BatchId is { } id ? courseByBatch.GetValueOrDefault(id) : null;
+                }
+            }
+
             var demoIds = dtos.Where(d => d.Type == SessionType.Demo).Select(d => d.Id).ToList();
             var demosBySession = demoIds.Count == 0
                 ? new Dictionary<Guid, List<string>>()

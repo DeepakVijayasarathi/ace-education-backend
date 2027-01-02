@@ -8044,6 +8044,18 @@ namespace iucs.ace.tests
         }
 
         [Fact]
+        public async Task SessionList_GivesTheCourse_ForTheStaffTimetable()
+        {
+            var (batch, _, session) = await SeedBatchWithSessionAsync(totalSessions: 1);
+            var course = await _db.Context.Courses.AsNoTracking().SingleAsync(c => c.Id == batch.CourseId);
+
+            var listed = (await CreateSessionService().ListAsync(session.ScheduledStartAtUtc.AddHours(-1), session.ScheduledEndAtUtc.AddHours(1), null, null))
+                .Single(s => s.Id == session.Id);
+
+            Assert.Equal(course.Name, listed.CourseName);
+        }
+
+        [Fact]
         public async Task CaptureAttendance_OnlyForTheClassesOwnTeacherAndStudents()
         {
             var (batch, _, session) = await SeedBatchWithSessionAsync(totalSessions: 1);

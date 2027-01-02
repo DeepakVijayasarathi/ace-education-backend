@@ -61,6 +61,9 @@ namespace iucs.ace.application.Dto.Sessions
         /// students of its batch, or a demo's child. Filled by the staff session list / detail.</summary>
         public List<string> StudentNames { get; set; } = [];
 
+        /// <summary>The batch's course, for the staff timetable; null for a demo. Filled with StudentNames.</summary>
+        public string? CourseName { get; set; }
+
         /// <summary>The time zones of the students' parents (staff views): staff see the family's own
         /// local day/time next to their own, since an IST slot can fall on a different day abroad.</summary>
         public List<string> ParentTimeZones { get; set; } = [];
